@@ -2324,7 +2324,7 @@ async function rtSolve(x) {
   } });
 }
 /* --- 선생님: 평가 출제 --- */
-const EA = { bid: null, folder: null, path: [], sel: null, n: 20, items: [], subj: 'en', kind: 'weekly', ttype: 'all', tval: '', roster: [], prep: null, title: '', busy: false };
+const EA = { bid: null, folder: null, path: [], sel: null, n: 20, items: [], subj: 'en', kind: 'weekly', ttype: 'all', tval: '', tvals: [], roster: [], prep: null, title: '', busy: false };
 /* 학습 자료실의 폴더 줄에서 바로 출제 화면으로: 큰 폴더·과·평가 종류·과목을 미리 골라 둔다 */
 /* 출제 창에서 고른 값(과·평가 종류·문제 수·대상)으로 출제 화면을 거치지 않고 바로 출제 */
 async function evQuick() {
@@ -2338,21 +2338,21 @@ async function evQuick() {
     toast(''); evRemember();
     await evPrepare(evCand());
     const P = EA.prep; if (!P) return;
-    if (P.monthly ? !P.plans.some(x => x.qs.length) : !P.r.picked.length) { EA.prep = null; return alert('낼 수 있는 문제가 없습니다.' + (P.bad && P.bad.length ? '\n문제를 뽑을 수 없는 학습앱: ' + P.bad.slice(0, 5).join(', ') : '') + '\n(영어/수학 과목, 학습앱 종류를 확인하세요.)'); }
+    if (P.monthly ? !P.plans.some(x => x.qs.length) : P.multi ? !P.plans.some(x => x.d.picked.length) : !P.r.picked.length) { EA.prep = null; return alert('낼 수 있는 문제가 없습니다.' + (P.bad && P.bad.length ? '\n문제를 뽑을 수 없는 학습앱: ' + P.bad.slice(0, 5).join(', ') : '') + '\n(영어/수학 과목, 학습앱 종류를 확인하세요.)'); }
     await evIssue(P);
   } catch (e) { toast(''); alert('출제하지 못했습니다: ' + (e.message || e)); }
   finally { EA.quick = false; EA.prep = null; toast(''); }
 }
 async function evJump(it, kind, n, tg) {
   const ids = []; let c = it, guard = 0; while (c && guard++ < 30) { ids.unshift(c.id); c = c.parentId ? S.items.find(x => x.id === c.parentId) : null; }
-  EA.restored = true; EA.folder = S.folder; EA.path = ids; EA.sel = null; EA.n = n || 20; EA.kind = kind; EA.subj = evSubjOfFolder(S.folder); EA.prep = null; EA.items = []; EA.itemsFor = ''; if (tg) { EA.ttype = tg.type; EA.tval = tg.val || ''; }
+  EA.restored = true; EA.folder = S.folder; EA.path = ids; EA.sel = null; EA.n = n || 20; EA.kind = kind; EA.subj = evSubjOfFolder(S.folder); EA.prep = null; EA.items = []; EA.itemsFor = ''; if (tg) { EA.ttype = tg.type; EA.tval = tg.val || ''; EA.tvals = tg.vals || (tg.val && tg.type === 'student' ? [tg.val] : []); }
   EA.bid = evBid();
   return evQuick();
 }
 /* 한 페이지 위쪽: 이 페이지의 여러 과를 체크해서 한꺼번에 출제 */
 async function evJumpMulti(ids, kind, n, tg) {
   const chain = []; let c = S.folderId ? S.items.find(x => x.id === S.folderId) : null, k = 0; while (c && k++ < 30) { chain.unshift(c.id); c = c.parentId ? S.items.find(x => x.id === c.parentId) : null; }
-  EA.restored = true; EA.folder = S.folder; EA.path = chain; EA.sel = ids; EA.n = n || 20; EA.kind = kind; EA.subj = evSubjOfFolder(S.folder); EA.prep = null; EA.items = []; EA.itemsFor = ''; if (tg) { EA.ttype = tg.type; EA.tval = tg.val || ''; }
+  EA.restored = true; EA.folder = S.folder; EA.path = chain; EA.sel = ids; EA.n = n || 20; EA.kind = kind; EA.subj = evSubjOfFolder(S.folder); EA.prep = null; EA.items = []; EA.itemsFor = ''; if (tg) { EA.ttype = tg.type; EA.tval = tg.val || ''; EA.tvals = tg.vals || (tg.val && tg.type === 'student' ? [tg.val] : []); }
   EA.bid = evBid();
   return evQuick();
 }
@@ -2375,26 +2375,53 @@ async function evRosterLoad(bid) {
   const u = await db.collection('users').where('branchId', '==', bid).where('role', '==', 'student').get();
   EA.roster = u.docs.map(d => ({ id: d.id, name: d.data().name, grade: d.data().grade || '' })).sort((a, b) => a.name.localeCompare(b.name, 'ko')); EA.rosterFor = bid; return EA.roster;
 }
+/* 학생 여러 명 고르기 (출제 창·평가 출제 화면 공용): 이름 검색 · 학년별 모두 · 전체 선택·해제 */
+function evStuPicker(roster, picked, onChange) {
+  const wrap = h('div', 'space-y-1.5'), q = h('input', 'w-full p-2 border border-slate-300 rounded-xl text-xs font-bold bg-white'), bar = h('div', 'flex flex-wrap gap-1'), box = h('div', 'border border-slate-300 rounded-xl max-h-48 overflow-y-auto divide-y divide-slate-100 bg-white'), cnt = h('div', 'text-xs font-bold text-indigo-700');
+  q.placeholder = '🔍 이름 검색';
+  const changed = () => { cnt.textContent = picked.size + '명 선택'; if (onChange) onChange(); };
+  const draw = () => {
+    const t = q.value.trim(); box.innerHTML = '';
+    roster.filter(r => !t || r.name.includes(t)).forEach(r => {
+      const lb = h('label', 'flex items-center gap-2 px-3 py-1.5 text-xs font-bold text-slate-700 cursor-pointer hover:bg-slate-50'), cb = h('input', 'w-4 h-4 accent-indigo-700'); cb.type = 'checkbox'; cb.checked = picked.has(r.id);
+      cb.onchange = () => { cb.checked ? picked.add(r.id) : picked.delete(r.id); changed(); };
+      lb.append(cb, document.createTextNode(r.name + (r.grade ? ' (' + r.grade + ')' : ''))); box.append(lb);
+    });
+    if (!roster.length) box.append(h('div', 'px-3 py-2 text-xs text-slate-400', '선택할 학생이 없습니다.'));
+    cnt.textContent = picked.size + '명 선택';
+  };
+  const SB = 'text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700';
+  const GO = g => { const m = /^(초|중|고)(\d+)/.exec(g); return m ? '초중고'.indexOf(m[1]) * 10 + Number(m[2]) : 99; };
+  [...new Set(roster.map(r => r.grade).filter(Boolean))].sort((a, b) => GO(a) - GO(b) || a.localeCompare(b, 'ko')).forEach(g => bar.append(btn(g + ' 모두', SB, async () => { const gs = roster.filter(r => r.grade === g), all = gs.every(r => picked.has(r.id)); gs.forEach(r => all ? picked.delete(r.id) : picked.add(r.id)); draw(); changed(); })));
+  bar.append(btn('전체 선택', SB, async () => { roster.forEach(r => picked.add(r.id)); draw(); changed(); }), btn('선택 해제', SB, async () => { picked.clear(); draw(); changed(); }));
+  q.oninput = draw; wrap.append(q, bar, box, cnt); draw(); return wrap;
+}
 /* 출제 창: 문제 수 · 대상(전체/학년/학생) · 주간/월말 */
 function evAsk(label, go) {
-  const ov = h('div', 'fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4'), c = h('div', 'bg-white rounded-2xl shadow-2xl max-w-xs w-full p-5 space-y-2.5');
+  const ov = h('div', 'fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4'), c = h('div', 'bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 space-y-2.5 max-h-full overflow-y-auto');
   const SEL = 'w-full p-2 border border-slate-300 rounded-xl text-sm font-bold bg-white';
   const ns = h('select', SEL); [20, 25, 30, 35, 40].forEach(n => { const o = h('option', '', '문제 수 ' + n + '문항'); o.value = n; ns.append(o); });
-  const tt = h('select', SEL); [['all', '대상: 전체 학생'], ['grade', '대상: 학년 선택'], ['student', '대상: 학생 선택']].forEach(([a, t]) => { const o = h('option', '', t); o.value = a; tt.append(o); });
-  const tv = h('select', SEL + ' hidden'), msg = h('div', 'text-xs text-slate-500 font-bold hidden');
+  const tt = h('select', SEL); [['all', '대상: 전체 학생'], ['grade', '대상: 학년 선택'], ['student', '대상: 학생 선택 (여러 명)']].forEach(([a, t]) => { const o = h('option', '', t); o.value = a; tt.append(o); });
+  const tv = h('select', SEL + ' hidden'), msg = h('div', 'text-xs text-slate-500 font-bold hidden'), sw = h('div', 'hidden'), picked = new Set();
   let roster = [];
   const fill = () => {
-    tv.innerHTML = ''; tv.classList.toggle('hidden', tt.value === 'all'); msg.classList.add('hidden');
-    if (tt.value === 'all') return;
-    const opts = tt.value === 'grade' ? [...new Set(roster.map(r => r.grade).filter(Boolean))].map(g => [g, g]) : roster.map(r => [r.id, r.name + (r.grade ? ' (' + r.grade + ')' : '')]);
+    tv.innerHTML = ''; tv.classList.toggle('hidden', tt.value !== 'grade'); msg.classList.add('hidden');
+    sw.classList.toggle('hidden', tt.value !== 'student'); sw.innerHTML = ''; if (tt.value === 'student') sw.append(evStuPicker(roster, picked));
+    if (tt.value !== 'grade') return;
+    const opts = [...new Set(roster.map(r => r.grade).filter(Boolean))].map(g => [g, g]);
     if (!opts.length) { tv.classList.add('hidden'); msg.textContent = '선택할 학생이 없습니다.'; msg.classList.remove('hidden'); return; }
     opts.forEach(([a, t]) => { const o = h('option', '', t); o.value = a; tv.append(o); });
   };
   tt.onchange = fill;
   evRosterLoad(evBid()).then(r => { roster = r; fill(); }).catch(() => { msg.textContent = '학생 목록을 불러오지 못했습니다.'; msg.classList.remove('hidden'); });
-  const done = k => { const t = tt.value; if (t !== 'all' && !tv.value) return alert('대상을 선택하세요.'); const n = +ns.value, tg = { type: t, val: t === 'all' ? '' : tv.value }; ov.remove(); go(k, n, tg); };
+  const done = k => {
+    const t = tt.value;
+    if (t === 'grade' && !tv.value) return alert('대상을 선택하세요.');
+    const vals = roster.filter(r => picked.has(r.id)).map(r => r.id); if (t === 'student' && !vals.length) return alert('학생을 한 명 이상 고르세요.');
+    const n = +ns.value, tg = { type: t, val: t === 'grade' ? tv.value : t === 'student' ? vals[0] : '', vals: t === 'student' ? vals : [] }; ov.remove(); go(k, n, tg);
+  };
   c.append(h('h3', 'text-base font-bold text-slate-800', '어떤 평가를 출제할까요?'), h('div', 'text-xs text-slate-500 font-bold break-all', '📁 ' + label),
-    ns, tt, tv, msg, btn('📅 주간평가', B1 + ' w-full !py-3 text-sm', async () => done('weekly')), btn('🗓️ 월말평가', B1 + ' w-full !py-3 text-sm', async () => done('monthly')), btn('취소', B2 + ' w-full', async () => ov.remove()));
+    ns, tt, tv, sw, msg, btn('📅 주간평가', B1 + ' w-full !py-3 text-sm', async () => done('weekly')), btn('🗓️ 월말평가', B1 + ' w-full !py-3 text-sm', async () => done('monthly')), btn('취소', B2 + ' w-full', async () => ov.remove()));
   ov.append(c); ov.onclick = e => { if (e.target === ov) ov.remove(); }; document.body.append(ov);
 }
 const EVSAVE = 'evSel';
@@ -2413,7 +2440,13 @@ const evSel = () => Array.isArray(EA.sel) ? EA.sel.filter(id => EA.items.some(x 
 function evCand() { const ids = evSel(); if (!Array.isArray(EA.sel) && !ids.length) return evDescend(null); const seen = new Set(), out = []; ids.forEach(id => evDescend(id).forEach(i => { if (!seen.has(i.id)) { seen.add(i.id); out.push(i); } })); return out; }
 const evScopeName0 = () => EA.path.length ? (EA.items.find(i => i.id === EA.path[EA.path.length - 1]) || {}).name || '' : (FOLDERS.find(f => f.id === EA.folder) || {}).name || '';
 const evScopeName = () => { const ids = evSel(); if (ids.length) { const ns = ids.map(id => (EA.items.find(i => i.id === id) || {}).name || ''); return ns.length > 3 ? ns.slice(0, 3).join('·') + ' 외 ' + (ns.length - 3) : ns.join('·'); } return (FOLDERS.find(f => f.id === EA.folder) || {}).name || ''; };
-const evTarget = () => EA.ttype === 'all' ? { type: 'all' } : EA.ttype === 'grade' ? { type: 'grade', grade: EA.tval } : (r => ({ type: 'student', uid: EA.tval, name: r ? r.name : '' }))(EA.roster.find(x => x.id === EA.tval));
+const evStuIds = () => (EA.tvals && EA.tvals.length ? EA.tvals : EA.tval ? [EA.tval] : []).filter(id => EA.roster.some(r => r.id === id));
+const evTarget = () => {
+  if (EA.ttype === 'all') return { type: 'all' };
+  if (EA.ttype === 'grade') return { type: 'grade', grade: EA.tval };
+  const rs = evStuIds().map(id => EA.roster.find(x => x.id === id));
+  return rs.length === 1 ? { type: 'student', uid: rs[0].id, name: rs[0].name } : { type: 'students', uids: rs.map(r => r.id), names: rs.map(r => r.name) };
+};
 const evTargetKey = t => t.type + ':' + (t.grade || t.uid || '');
 async function renderExamAdmin() {
   if (EA.quick) return;
@@ -2438,9 +2471,11 @@ async function renderExamAdmin() {
   if (sup) { f.append(h('div', LB, '지점')); f.append(mk(S.branches.map(b => [b.id, b.academyName]), EA.bid, async x => { EA.bid = x; EA.folder = null; EA.path = []; EA.sel = null; EA.items = []; EA.prep = null; EA.tval = ''; await renderExamAdmin(); })); }
   f.append(h('div', LB, '평가 종류')); f.append(mk([['weekly', '주간평가'], ['monthly', '월말평가']], EA.kind, async x => { EA.kind = x; EA.prep = null; await renderExamAdmin(); }));
   f.append(h('div', LB, '대상'));
-  f.append(mk([['all', '전체 학생'], ['grade', '학년 선택'], ['student', '학생 선택']], EA.ttype, async x => { EA.ttype = x; EA.tval = ''; EA.prep = null; await renderExamAdmin(); }));
-  if (EA.ttype !== 'all') {
-    const opts = EA.ttype === 'grade' ? [...new Set(EA.roster.map(r => r.grade).filter(Boolean))].map(g => [g, g]) : EA.roster.map(r => [r.id, r.name + (r.grade ? ' (' + r.grade + ')' : '')]);
+  f.append(mk([['all', '전체 학생'], ['grade', '학년 선택'], ['student', '학생 선택 (여러 명)']], EA.ttype, async x => { EA.ttype = x; EA.tval = ''; EA.tvals = []; EA.prep = null; await renderExamAdmin(); }));
+  if (EA.ttype === 'student') {
+    const pk = new Set(evStuIds()); f.append(evStuPicker(EA.roster, pk, () => { EA.tvals = EA.roster.filter(r => pk.has(r.id)).map(r => r.id); EA.tval = EA.tvals[0] || ''; EA.prep = null; }));
+  } else if (EA.ttype !== 'all') {
+    const opts = [...new Set(EA.roster.map(r => r.grade).filter(Boolean))].map(g => [g, g]);
     if (!opts.length) f.append(h('div', 'text-xs text-rose-500 font-bold mt-1', '선택할 학생이 없습니다.'));
     else { if (!opts.some(o => o[0] === EA.tval)) EA.tval = opts[0][0]; f.append(mk(opts, EA.tval, async x => { EA.tval = x; EA.prep = null; await renderExamAdmin(); })); }
   }
@@ -2486,7 +2521,8 @@ async function evUsed(scopeKey, tkey, subj) {
   return used;
 }
 async function evPrepare(cand) {
-  if (EA.ttype !== 'all' && !EA.tval) return alert('대상을 선택하세요.');
+  if (EA.ttype === 'grade' && !EA.tval) return alert('대상을 선택하세요.');
+  if (EA.ttype === 'student' && !evStuIds().length) return alert('학생을 한 명 이상 고르세요.');
   if (!cand.length) return alert(Array.isArray(EA.sel) && !EA.sel.length ? '과를 한 개 이상 체크하세요.' : '이 과에는 학습앱이 없습니다.');
   const list = cand.slice(0, 40), pool = [], bad = [], read = []; let n = 0;
   for (const it of list) {
@@ -2507,14 +2543,32 @@ async function evPrepare(cand) {
   });
   toast('');
   if (EA.kind === 'monthly') return evPrepareMonthly(pool, bad, list.length, cand.length > 40);
-  const t = evTarget(), scopeKey = EA.folder + '/' + (evSel().slice().sort().join('+') || '*'), used = await evUsed(scopeKey, evTargetKey(t), EA.subj);
-  const r = evDraw(pool, used, EA.subj, EA.n), d = new Date();
+  const t = evTarget(), scopeKey = EA.folder + '/' + (evSel().slice().sort().join('+') || '*'), d = new Date();
   EA.title = evScopeName() + ' ' + evKindName(EA.kind) + ' ' + (d.getMonth() + 1) + '/' + d.getDate();
+  if (t.type === 'students') { /* 여러 학생: 학생마다 이미 낸 문제를 빼고 따로 뽑는다 */
+    const plans = [];
+    for (const uid of t.uids) { const r0 = EA.roster.find(x => x.id === uid), used = await evUsed(scopeKey, 'student:' + uid, EA.subj); plans.push({ r: r0, used, d: evDraw(pool, used, EA.subj, EA.n) }); }
+    EA.prep = { multi: true, pool, plans, bad, scopeKey, cand: list.length, over: cand.length > 40 };
+    if (EA.quick) return; return renderExamAdmin();
+  }
+  const used = await evUsed(scopeKey, evTargetKey(t), EA.subj);
+  const r = evDraw(pool, used, EA.subj, EA.n);
   EA.prep = { pool, used, r, bad, scopeKey, cand: list.length, over: cand.length > 40 };
   await renderExamAdmin();
 }
 function evPreview(P) {
   if (P.monthly) return evPreviewMonthly(P);
+  if (P.multi) {
+    const box = h('div', 'mt-3 p-4 bg-white border border-indigo-200 rounded-2xl shadow-sm');
+    box.append(h('div', 'font-bold text-slate-800 text-sm', '학생별로 뽑은 결과 (' + P.plans.length + '명 · 학생마다 이미 낸 문제를 뺍니다)'));
+    P.plans.forEach(x => box.append(h('div', 'text-xs py-0.5 ' + (x.d.picked.length < EA.n ? 'text-rose-600 font-bold' : 'text-slate-600'), x.r.name + (x.r.grade ? ' (' + x.r.grade + ')' : '') + ' — ' + x.d.picked.length + '문항' + (x.d.picked.length < EA.n ? ' (문제 부족)' : ''))));
+    if (P.bad.length) box.append(h('div', 'text-[11px] text-amber-600 font-bold mt-1', '문제를 뽑을 수 없는 학습앱: ' + P.bad.slice(0, 8).join(', ')));
+    const ti = h('input', 'w-full mt-3 p-2.5 border border-slate-300 rounded-xl text-sm font-bold'); ti.value = EA.title; ti.oninput = () => { EA.title = ti.value; }; box.append(ti);
+    const row = h('div', 'flex gap-2 mt-3');
+    row.append(btn('🎲 다시 뽑기', B2, async () => { P.plans.forEach(x => { x.d = evDraw(P.pool, x.used, EA.subj, EA.n); }); await renderExamAdmin(); }));
+    if (P.plans.some(x => x.d.picked.length)) row.append(btn('📤 출제하기', B1, async () => evIssue(P)));
+    box.append(row); return box;
+  }
   const box = h('div', 'mt-3 p-4 bg-white border border-indigo-200 rounded-2xl shadow-sm'), cnt = {};
   P.r.picked.forEach(q => { const k = EA.subj === 'en' ? ({ wd: '단어', gs: '어법', vf: '동사형', od: '순서배열', gc: '문법 개념', tf: '본문 T/F' })[q.kind] || '기타' : EA.subj === 'ma' ? (q.twin ? '쌍둥이' : '교과서') : (q.tag || '문제'); cnt[k] = (cnt[k] || 0) + 1; });
   box.append(h('div', 'font-bold text-slate-800 text-sm', '뽑은 결과: ' + P.r.picked.length + '문항'), h('div', 'text-xs text-slate-600 mt-1', Object.entries(cnt).map(([k, n]) => k + ' ' + n).join(' · ') || '-'));
@@ -2530,6 +2584,18 @@ function evPreview(P) {
 }
 async function evIssue(P) {
   if (P.monthly) return evIssueMonthly(P);
+  if (P.multi) {
+    const title = (EA.title || '').trim(); if (!title) return alert('제목을 입력하세요.');
+    const list = P.plans.filter(x => x.d.picked.length); if (!list.length) return alert('출제할 문제가 없습니다.');
+    if (!confirm('"' + title + '"을(를) ' + list.length + '명에게 출제합니다. (' + (EV_SUBJ[EA.subj] || '') + ' · 학생마다 문제가 다릅니다)' + (list.some(x => x.d.picked.length < EA.n) ? '\n※ 문제가 ' + EA.n + '문항에 못 미치는 학생이 있습니다.' : ''))) return;
+    const batchId = 'b' + Date.now(), now = Date.now();
+    for (const x of list) {
+      const qs = x.d.picked, doc = { branchId: EA.bid, kind: 'exam', examKind: EA.kind, subj: EA.subj, title, target: { type: 'student', uid: x.r.id, name: x.r.name }, targetKey: 'student:' + x.r.id, scopeKey: P.scopeKey, folderName: evScopeName(), createdAt: now, qs, keys: qs.map(q => q.key), batchId };
+      if (JSON.stringify(doc).length > 900000) { alert(x.r.name + ' 학생의 문제 자료가 너무 커서 건너뜁니다.'); continue; }
+      await db.collection('hw').add(doc);
+    }
+    EA.prep = null; toast('출제했습니다.'); setTimeout(() => toast(''), 1500); await renderExamAdmin(); return;
+  }
   const t = evTarget(), title = (EA.title || '').trim(); if (!title) return alert('제목을 입력하세요.');
   const qs = P.r.picked, doc = { branchId: EA.bid, kind: 'exam', examKind: EA.kind, subj: EA.subj, title, target: t, targetKey: evTargetKey(t), scopeKey: P.scopeKey, folderName: evScopeName(), createdAt: Date.now(), qs, keys: qs.map(q => q.key) };
   if (JSON.stringify(doc).length > 900000) return alert('문제 자료가 너무 커서 저장할 수 없습니다. 그림이 많은 과입니다. "다시 뽑기"를 눌러 보세요.');
@@ -2594,9 +2660,9 @@ function evBatchCard(docs, dm) {
   const w = docs[0], rows = docs.map(d => ({ d, x: dm[d.id + '_' + d.target.uid] })), got = rows.filter(r => r.x && r.x.examDone);
   const avg = got.length ? Math.round(got.reduce((s, r) => s + (r.x.score || 0), 0) / got.length) : null;
   const c = h('div', 'p-4 bg-slate-50 border border-slate-200 rounded-xl mb-2');
-  c.append(h('div', 'font-bold text-slate-800 text-sm break-all', '🗓️ ' + w.title), h('div', 'text-[11px] text-slate-400 mt-0.5', '학생별 문제 · 대상 ' + docs.length + '명 · ' + dayOf(w.createdAt) + ' · 완료 ' + got.length + ' / ' + docs.length + (avg != null ? ' · 평균 ' + avg + '점' : '')));
+  c.append(h('div', 'font-bold text-slate-800 text-sm break-all', (w.examKind === 'weekly' ? '📅 ' : '🗓️ ') + w.title), h('div', 'text-[11px] text-slate-400 mt-0.5', '학생별 문제 · 대상 ' + docs.length + '명 · ' + dayOf(w.createdAt) + ' · 완료 ' + got.length + ' / ' + docs.length + (avg != null ? ' · 평균 ' + avg + '점' : '')));
   const det = h('div', 'hidden mt-2 text-xs text-slate-600');
-  rows.forEach(r => det.append(h('div', 'py-0.5 ' + (r.x && r.x.examDone ? '' : 'text-slate-400'), r.d.target.name + ' — ' + (r.x && r.x.examDone ? r.x.score + '점 (' + r.x.correct + '/' + r.x.total + ')' : '미응시') + ' · 오답 ' + (r.d.wrongCount || 0) + ' + 새 문제 ' + (r.d.fillCount || 0))));
+  rows.forEach(r => det.append(h('div', 'py-0.5 ' + (r.x && r.x.examDone ? '' : 'text-slate-400'), r.d.target.name + ' — ' + (r.x && r.x.examDone ? r.x.score + '점 (' + r.x.correct + '/' + r.x.total + ')' : '미응시') + (r.d.examKind === 'weekly' ? ' · ' + (r.d.qs || []).length + '문항' : ' · 오답 ' + (r.d.wrongCount || 0) + ' + 새 문제 ' + (r.d.fillCount || 0)))));
   const row = h('div', 'flex gap-2 mt-2');
   row.append(btn('결과 보기', B2, async () => det.classList.toggle('hidden')), btn('삭제', 'bg-white border border-rose-300 text-rose-600 text-xs px-2.5 py-2 rounded-xl font-bold', async () => {
     if (!confirm('"' + w.title + '" ' + docs.length + '명분을 모두 삭제할까요?\n삭제하면 학생 화면에서도 사라집니다.')) return;
