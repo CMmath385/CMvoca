@@ -175,7 +175,7 @@ let ROOTS = [['A', 'A · 우리 지점 전용', 'branch'], ['B', 'B · 영어', 
 const NONE = '_none';
 const KEEP = 30 * 24 * 3600 * 1000; // 출결 기록 보관 30일 (CMVOCA와 같음)
 // 행정 담당자: 운영 화면 탭 → 필요한 권한
-const TAB_PERM = { stu: 'stu', grade: 'stu', counsel: 'counsel', progress: 'stu', teacher: 'tpay', tclk: 'tpay', pay: 'tpay', klass: 'plan', sum: 'ledger', fee: 'fee', plan: 'plan', school: 'plan', att: 'att', etc: 'stats' }; // 강사 기본값: 아무 폴더도 안 보임 (원장이 고른 폴더만 보이게)
+const TAB_PERM = { stu: 'stu', newstu: 'counsel', grade: 'stu', counsel: 'counsel', progress: 'stu', teacher: 'tpay', tclk: 'tpay', pay: 'tpay', klass: 'plan', sum: 'ledger', fee: 'fee', plan: 'plan', school: 'plan', att: 'att', etc: 'stats' }; // 강사 기본값: 아무 폴더도 안 보임 (원장이 고른 폴더만 보이게)
 const SUBJ_WORDS = { 수학: ['수학', 'SUHAK', '대수', '함수', '방정식'], 영어: ['영어', '단어', '문법', '구문', 'VOCA', 'MUNBEOP', 'GUMUN', 'EOHWI', '독해'], 국어: ['국어', 'GUGEO', '문학', '비문학'], 과학: ['과학', 'GWAHAK'], 사회: ['사회'], 한국사: ['한국사', '역사'] };
 
 const configured = typeof firebase !== 'undefined';

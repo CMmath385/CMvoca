@@ -34,7 +34,7 @@ async function mgTeachersPlus() {
 /* MG-START */
 const GROUPS = [
   ['dash', '📊 대시보드', [['dash', '대시보드']]],
-  ['student', '🎓 학생 통합 관리', [['stu', '학생 목록 & 정보'], ['grade', '성적 관리'], ['counsel', '상담 관리'], ['progress', '진도 관리']]],
+  ['student', '🎓 학생 통합 관리', [['stu', '학생 목록 & 정보'], ['newstu', '신입생 관리'], ['grade', '성적 관리'], ['counsel', '상담 관리'], ['progress', '진도 관리']]],
   ['teacher', '👔 강사 통합 관리', [['teacher', '강사 명단 & 정보'], ['tclk', '출퇴근 관리'], ['pay', '급여 관리']]],
   ['klass', '📖 수업/시간표 등록', [['klass', '수업 / 시간표']]],
   ['money', '💳 수입·지출 관리', [['sum', '종합 수입·지출 현황'], ['fee', '회비 관리 (수입)'], ['pay', '강사 급여 관리 (지출)']]],
@@ -147,6 +147,12 @@ const MG_CRUD = {
     title: r => r.name, sub: r => [r.phone, r.memo],
     tcols: [['학생명', r => [r.name, acadName()]], ['학년', r => r.grade], ['클래스 / 수업과목', r => [r.className, r.subject ? '수업과목: ' + r.subject : '']], ['수업 요일', r => r.days], ['연락처 / 등록일', r => [r.phone, r.reg ? '등록: ' + r.reg : '']], ['특이사항', r => r.memo]],
     cols: [['이름', r => r.name], ['학년', r => r.grade], ['클래스', r => r.className], ['수업과목', r => r.subject], ['수업 요일', r => r.days], ['학부모 연락처', r => r.phone], ['등록일', r => r.reg], ['특이사항', r => r.memo]] },
+  newstu: { name: '신입생관리', add: '+ 신입생 등록', empty: '등록된 신입생이 없습니다.', sort: byDateDesc, search: true, note: '신입생 문의·상담을 기록합니다. 표의 [등록]/[미등록]을 누르면 바로 바뀝니다. (학습 계정은 지금처럼 따로 만듭니다)',
+    f: [['name', '학생 이름', 'text'], ['phone', '전화번호', 'tel'], ['grade', '학년', 'select', () => MG.cfg.grades], ['date', '상담 날짜', 'date'], ['status', '상담 현황', 'select', ['상담 예정', '상담 완료', '보류']], ['memo', '상담 메모', 'area'], ['reg', '등록 여부', 'select', ['미등록', '등록']]],
+    summary: rows => { const n = rows.filter(r => r.reg === '등록').length; return '신입생 ' + rows.length + '명 · 등록 ' + n + '명 · 미등록 ' + (rows.length - n) + '명' + (rows.length ? ' · 등록률 ' + Math.round(n / rows.length * 100) + '%' : ''); },
+    tcols: [['학생명 / 전화번호', r => [r.name, r.phone]], ['학년', r => r.grade], ['상담 날짜', r => r.date], ['상담 현황', r => pill(r.status || '상담 예정', r.status === '상담 완료' ? 'bg-emerald-50 text-emerald-700' : r.status === '보류' ? 'bg-slate-100 text-slate-500' : 'bg-amber-50 text-amber-700')], ['상담 메모', r => r.memo],
+      ['등록', r => { const on = r.reg === '등록', b = btn(on ? '✅ 등록' : '⬜ 미등록', 'text-xs font-bold px-2.5 py-1.5 rounded-lg border ' + (on ? 'bg-emerald-50 border-emerald-300 text-emerald-700' : 'bg-white border-slate-300 text-slate-500'), async () => { await mgSave(r.id, { reg: on ? '미등록' : '등록', regAt: on ? '' : today() }); await renderCrud('newstu'); }); b.setAttribute('aria-pressed', on ? 'true' : 'false'); return b; }]],
+    cols: [['이름', r => r.name], ['전화번호', r => r.phone], ['학년', r => r.grade], ['상담 날짜', r => r.date], ['상담 현황', r => r.status], ['상담 메모', r => r.memo], ['등록 여부', r => r.reg || '미등록'], ['등록 처리일', r => r.regAt]] },
   counsel: { name: '상담관리', add: '+ 상담 기록', empty: '상담 기록이 없습니다.', sort: byDateDesc,
     f: [['date', '상담일', 'date'], ['pid', '원생', 'stu'], ['who', '상담 대상', 'select', ['학부모', '학생']], ['content', '상담 내용', 'area'], ['follow', '후속 조치', 'area']],
     title: r => r.date + ' · ' + r.name + ' (' + r.who + ')', sub: r => [r.content, r.follow ? '후속 조치: ' + r.follow : ''],
@@ -191,11 +197,12 @@ const FILTER_CLS = 'p-2.5 border border-slate-300 rounded-xl text-sm font-bold b
 
 async function editRow(kind, row, roster) {
   const c = MG_CRUD[kind], out = await openForm(row ? '수정' : c.add.replace('+ ', ''), c.f, row, roster); if (!out) return;
+  if (kind === 'newstu') out.regAt = out.reg === '등록' ? ((row && row.reg === '등록' && row.regAt) || today()) : '';
   if (c.f.some(f => f[2] === 'stu')) { const r = roster.find(x => x.id === out.pid); if (!r) return alert('원생을 선택해 주세요.'); out.name = r.name; }
   await mgSave(row ? row.id : newId(kind), { kind, ...out }); await (kind === 'ledger' ? renderSum() : renderCrud(kind));
 }
 async function renderCrud(kind) {
-  const c = MG_CRUD[kind]; if (kind === 'stu') await loadCfg();
+  const c = MG_CRUD[kind]; if (kind === 'stu' || kind === 'newstu') await loadCfg();
   const roster = (c.f.some(f => f[2] === 'stu') || kind === 'stu') ? await loadRoster() : null;
   const all = kind === 'stu' ? roster.slice() : (await mgGet(kind)).sort(c.sort); let rows = all;
   const box = $('mg-body'), acts = $('mg-actions'); box.innerHTML = ''; acts.innerHTML = '';
@@ -213,6 +220,12 @@ async function renderCrud(kind) {
   }
   if (kind === 'teacher') {
     const sel = h('select', FILTER_CLS); [['', '전체 재직상태'], ['재직 중', '재직 중'], ['휴직 중', '휴직 중'], ['퇴사', '퇴사']].forEach(([v, t]) => { const o = h('option', '', t); o.value = v; sel.append(o); }); sel.value = MG.f2.teacher || ''; sel.onchange = () => { MG.f2.teacher = sel.value; safe(() => renderCrud(kind)); }; top.append(sel); if (sel.value) rows = rows.filter(r => (r.status || '재직 중') === sel.value);
+  }
+  if (kind === 'newstu') {
+    [['reg', [['', '전체 (등록·미등록)'], ['등록', '등록'], ['미등록', '미등록']]], ['st', [['', '전체 상담 현황'], ['상담 예정', '상담 예정'], ['상담 완료', '상담 완료'], ['보류', '보류']]]].forEach(([k, opts]) => {
+      const sel = h('select', FILTER_CLS), key = 'newstu_' + k; opts.forEach(([v, t]) => { const o = h('option', '', t); o.value = v; sel.append(o); }); sel.value = MG.f2[key] || ''; sel.onchange = () => { MG.f2[key] = sel.value; safe(() => renderCrud(kind)); }; top.append(sel);
+      if (sel.value) rows = rows.filter(r => k === 'reg' ? (r.reg || '미등록') === sel.value : (r.status || '상담 예정') === sel.value);
+    });
   }
   if (c.monthly) { const mi = inp('month'); mi.value = MG.month || (MG.month = today().slice(0, 7)); mi.onchange = () => { if (mi.value) { MG.month = mi.value; safe(() => renderCrud(kind)); } }; top.append(mi); rows = rows.filter(r => (r.date || '').startsWith(MG.month)); }
   if (c.year) { const yi = inp('number', 'w-24'); yi.value = MG.year; yi.onchange = () => { if (yi.value) { MG.year = Number(yi.value); safe(() => renderCrud(kind)); } }; top.append(yi, h('span', 'text-xs font-bold text-slate-500', '년')); rows = rows.filter(r => (r.date || '').startsWith(String(MG.year))); }

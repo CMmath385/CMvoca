@@ -501,7 +501,7 @@ function enterPortal() {
   if (m.role === 'student') db.doc('wb_settings/control').get().then(d => { const c = d.data() || {}; S.wbHidden = c.all === false || !!(c.branches && c.branches[m.branchId] === false); if (S.wbHidden) [...$('view-nav').children].forEach(b => { if (b.textContent.includes('WORD BATTLE')) b.remove(); }); }).catch(() => {}); // 배틀 숨김 설정 확인 (읽기만)
   setTimeout(() => safe(openPendingCode), 700);
   setTimeout(() => { try { ttsCheck(); } catch (_) {} }, 1200);
-  if (m.role === 'student' && !m.isTeacher) setTimeout(async () => { try { const { list, done } = await loadMyHw(); const n = list.filter(w => w.kind === 'hw' && !(done[w.id] && done[w.id].done)).length; if (n) { toast('📝 미완료 숙제가 ' + n + '개 있습니다. 위의 "숙제·알림장"에서 확인하세요.'); setTimeout(() => toast(''), 6000); } } catch (_) {} }, 1500);
+  if (m.role === 'student' && !m.isTeacher) setTimeout(async () => { try { const { list, done } = await loadMyHw(); const n = list.filter(w => w.kind === 'hw' && !(done[w.id] && done[w.id].done)).length + Object.values(done).filter(x => rtLive(x, list) && rtOpen(x)).length; if (n) { toast('📝 미완료 숙제가 ' + n + '개 있습니다. 위의 "숙제·알림장"에서 확인하세요.'); setTimeout(() => toast(''), 6000); } } catch (_) {} }, 1500);
 }
 
 function applyBrand() {
@@ -1720,6 +1720,7 @@ window.addEventListener('message', e => {
     db.collection('history').doc(pend.id).update({ ...(sc != null ? { score: sc } : {}), wrong, wrongCount: wrong.length, total: Number(r.total) || null }).catch(() => {});
     if (S.autoCorrect != null) saveCorrect(pend.id, S.autoCorrect);
     wqFromApp(r);
+    rtFromApp(r, pend);
   }
 });
 /* 맞힌 문항 수 저장 — 따로 저장해서, Firestore 규칙에 correct가 아직 없어도 다른 학습 기록은 그대로 저장됨 */
@@ -1875,6 +1876,13 @@ async function renderTrash() {
   const old = docs.filter(i => (i.deletedAt || 0) < cut); if (old.length) await purgeItems(old);
   const live = docs.filter(i => (i.deletedAt || 0) >= cut), roots = live.filter(i => i.delRoot === i.id).sort((a, b) => b.deletedAt - a.deletedAt);
   if (!roots.length) { v.append(h('div', 'text-center py-12 text-slate-400 font-medium text-sm', '휴지통이 비어 있습니다.')); return; }
+  const bar = h('div', 'flex flex-wrap items-center justify-between gap-2 mb-3');
+  bar.append(h('div', 'text-sm font-bold text-slate-600', '휴지통 ' + roots.length + '개 (하위 포함 ' + live.length + '개)'), btn('🗑 휴지통 비우기', 'bg-rose-600 hover:bg-rose-700 text-white text-xs px-3 py-2 rounded-xl font-bold', async () => {
+    if (!confirm('휴지통에 있는 자료 ' + live.length + '개' + (S.me.role === 'super' ? '(모든 지점)' : '') + '를 모두 완전히 삭제할까요?\n삭제하면 되돌릴 수 없습니다.')) return;
+    toast('삭제하는 중...'); try { await purgeItems(live); } finally { toast(''); }
+    toast('휴지통을 비웠습니다.'); setTimeout(() => toast(''), 1500); await renderTrash();
+  }));
+  v.append(bar);
   roots.forEach(r => {
     const row = h('div', 'p-4 bg-slate-50 border border-slate-200 rounded-xl mb-2 flex flex-wrap items-center justify-between gap-3'), n = live.filter(x => x.delRoot === r.id).length;
     const f = FOLDERS.find(x => x.id === r.folder);
@@ -2228,8 +2236,8 @@ async function renderWrong() {
     v.append(c);
   });
 }
-async function startWrongSolve(list, nm) {
-  const v = $('view-wrong'); toast('문제를 불러오는 중...');
+/* 오답 목록(오답문제·재시험 공용)에서 다시 풀 문제를 만든다 */
+async function wqBuildQs(list) {
   const byItem = {}; list.forEach(e => { (byItem[e.itemId] = byItem[e.itemId] || []).push(e); });
   const qs = [], used = new Set(), openLater = [];
   for (const itemId of Object.keys(byItem)) {
@@ -2243,6 +2251,11 @@ async function startWrongSolve(list, nm) {
       if (!ks.length) openLater.push(e);
     });
   }
+  return { qs, openLater };
+}
+async function startWrongSolve(list, nm) {
+  const v = $('view-wrong'); toast('문제를 불러오는 중...');
+  const { qs } = await wqBuildQs(list);
   toast('');
   if (!qs.length) { v.innerHTML = ''; v.append(h('h2', 'text-lg font-bold text-slate-800 mb-3', '🔁 오답문제'), h('div', 'p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800 font-bold', '이 오답은 문제 단위로 다시 풀 수 없는 학습입니다. "📂 학습 자료실"에서 해당 학습을 다시 풀어 주세요.'), btn('돌아가기', B2 + ' mt-3', async () => renderWrong())); return; }
   const pick = evShuffle(qs).slice(0, EV_N); window.scrollTo(0, 0);
@@ -2252,6 +2265,61 @@ async function startWrongSolve(list, nm) {
       if (e.k[0] !== '@') { if (ok.has(e.k)) rm.push(e); return; }
       const ks = evMapAppWrong(e.itemId, EVC[e.itemId] || '', [e.k.slice(1)]); if (ks.length && ks.every(k => ok.has(k))) rm.push(e);
     });
+    if (rm.length) await wqRemove(rm);
+  } });
+}
+/* ===== 자동 재시험: 숙제 자료를 풀고 틀린 문제가 있으면, 틀린 문제만 모아 재시험을 자동으로 낸다 =====
+   저장 위치: hwdone 'rt_숙제ID_학생ID' (학생이 자기 문서만 쓰는 Firestore 규칙 그대로 사용)
+   틀린 문제가 남으면 다음 차수로 다시 나가고, RT_MAX차까지 하면 끝(선생님 화면에 표시) */
+const RT_MAX = 3;
+const rtId = (hwId, uid) => 'rt_' + hwId + '_' + uid;
+const rtLive = (x, list) => x && x.kind === 'retest' && list.some(w => w.id === x.srcHwId);
+const rtOpen = x => !x.passed && !x.ended;
+async function rtFromApp(r, p) {
+  if (!p || !p.itemId || !S.me || S.me.role !== 'student') return;
+  try {
+    const names = (Array.isArray(r.wrong) ? r.wrong : []).map(x => String((x && x.type) || x).trim().slice(0, 40)).filter(Boolean).slice(0, 60);
+    const tot = Number(r.total) || 0, cor = typeof r.correct === 'number' ? r.correct : null;
+    const missed = names.length || (tot && cor != null && cor < tot) || (typeof r.score === 'number' && r.score < 100);
+    if (!missed) return;
+    const { list, done } = await loadMyHw(), m = S.me, now = Date.now();
+    const ents = names.map(n => ({ k: '@' + n, itemId: p.itemId, t: now }));
+    for (const w of list.filter(w => w.kind === 'hw' && w.itemId === p.itemId)) {
+      const cur = done['rt:' + w.id];
+      if (cur && !rtOpen(cur)) continue; // 이미 통과했거나 끝난 재시험은 다시 만들지 않음
+      if (cur) { const mp = new Map((cur.w || []).map(e => [e.itemId + '|' + e.k, e])); ents.forEach(e => mp.set(e.itemId + '|' + e.k, e)); await db.collection('hwdone').doc(rtId(w.id, m.uid)).set({ w: [...mp.values()] }, { merge: true }); continue; }
+      await db.collection('hwdone').doc(rtId(w.id, m.uid)).set({ hwId: 'rt:' + w.id, kind: 'retest', branchId: m.branchId, studentUid: m.uid, studentName: m.name, srcHwId: w.id, itemId: p.itemId, title: w.title, due: dayOf(now + 3 * DAY_MS), w: ents, round: 1, createdAt: now, firstScore: typeof r.score === 'number' ? Math.round(r.score) : (tot && cor != null ? Math.round(cor / tot * 100) : null), hist: [], passed: false, ended: false });
+      toast('🔁 틀린 문제로 재시험이 나갔습니다. "숙제·알림장"에서 확인하세요.'); setTimeout(() => toast(''), 4000);
+    }
+  } catch (_) {}
+}
+async function rtSolve(x) {
+  const v = $('view-hw'), ref = db.collection('hwdone').doc(rtId(x.srcHwId, S.me.uid)); toast('문제를 불러오는 중...');
+  let qs = []; try { if ((x.w || []).length) qs = (await wqBuildQs(x.w)).qs; } catch (_) {}
+  toast(''); window.scrollTo(0, 0);
+  if (!qs.length) {
+    /* 문제 단위로 다시 풀 수 없는 자료: 자료 전체를 다시 풀고 [다시 풀었어요]로 마침 */
+    v.innerHTML = '';
+    v.append(h('h2', 'text-lg font-bold text-slate-800 mb-3', '🔁 재시험 · ' + x.title), h('div', 'p-4 rounded-xl bg-amber-50 border border-amber-200 text-sm text-amber-800 font-bold', '이 자료는 틀린 문제만 따로 뽑을 수 없어서, 자료 전체를 다시 풀어야 합니다. 다 풀었으면 [다시 풀었어요]를 누르세요.'));
+    const row = h('div', 'flex flex-wrap gap-2 mt-3');
+    row.append(btn('📖 자료 열기', B1, async () => { const w = (S.myHw && S.myHw.list || []).find(w => w.id === x.srcHwId); if (w) await openHwItem(w); }),
+      btn('✔ 다시 풀었어요', 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 py-2 rounded-xl font-bold', async () => { await ref.set({ passed: true, lastDone: Date.now(), hist: [...(x.hist || []), { round: x.round, t: Date.now(), self: true }] }, { merge: true }); await renderHw(); }),
+      btn('돌아가기', B2, async () => renderHw()));
+    v.append(row); return;
+  }
+  const ttl = '[재시험 ' + x.round + '차] ' + x.title;
+  evRun(v, { title: ttl, qs: qs.slice(0, 40), instant: false, exitText: '숙제 목록으로', onExit: () => renderHw(), onDone: async res => {
+    const now = Date.now(), m = S.me, rest = res.wrongKeys.map(k => ({ k: k.k, itemId: k.itemId, t: now }));
+    const passed = !rest.length, ended = !passed && x.round >= RT_MAX;
+    v.append(h('div', 'mt-3 p-3 rounded-xl text-sm font-bold ' + (passed ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-amber-50 text-amber-800 border border-amber-200'),
+      passed ? '🎉 재시험 통과! 틀린 문제를 모두 맞혔습니다.' : ended ? '재시험을 ' + RT_MAX + '번 했습니다. 남은 문제는 선생님과 함께 확인하세요.' : '틀린 ' + rest.length + '문제로 ' + (x.round + 1) + '차 재시험이 준비되었습니다.'));
+    try {
+      await ref.set({ w: passed ? [] : rest, round: passed || ended ? x.round : x.round + 1, passed, ended, lastDone: now, lastScore: res.score, hist: [...(x.hist || []), { round: x.round, t: now, score: res.score, correct: res.correct, total: res.total }] }, { merge: true });
+      await db.collection('history').add({ branchId: m.branchId, studentUid: m.uid, studentName: m.name, title: ttl, kind: 'score', correct: res.correct, total: res.total, score: res.score, ts: now, day: dayOf(now), expireAt: firebase.firestore.Timestamp.fromMillis(now + KEEP) });
+    } catch (e) { alert('결과 저장에 실패했습니다. 선생님께 알려 주세요.\n' + (e.message || '')); }
+    /* 맞힌 문제는 오답문제 목록에서도 뺀다 */
+    const ok = new Set(res.rightKeys.map(k => k.k)), rm = [];
+    (x.w || []).forEach(e => { if (e.k[0] !== '@') { if (ok.has(e.k)) rm.push(e); return; } const ks = evMapAppWrong(e.itemId, EVC[e.itemId] || '', [e.k.slice(1)]); if (ks.length && ks.every(k => ok.has(k))) rm.push(e); });
     if (rm.length) await wqRemove(rm);
   } });
 }
@@ -2561,8 +2629,8 @@ async function evIssued(v) {
 }
 
 /* ===== 숙제·알림장 ===== */
-const tgtApplies = (t, me) => !t || t.type === 'all' || (t.type === 'grade' && t.grade === me.grade) || (t.type === 'student' && t.uid === me.uid);
-const tgtText = t => !t || t.type === 'all' ? '전체 학생' : t.type === 'grade' ? t.grade + ' 학생' : (t.name || '학생') + ' 학생';
+const tgtApplies = (t, me) => !t || t.type === 'all' || (t.type === 'grade' && t.grade === me.grade) || (t.type === 'student' && t.uid === me.uid) || (t.type === 'students' && Array.isArray(t.uids) && t.uids.includes(me.uid));
+const tgtText = t => !t || t.type === 'all' ? '전체 학생' : t.type === 'grade' ? t.grade + ' 학생' : t.type === 'students' ? (t.names || []).slice(0, 3).join(', ') + ((t.names || []).length > 3 ? ' 외 ' + (t.names.length - 3) + '명' : '') + ' 학생' : (t.name || '학생') + ' 학생';
 async function loadMyHw() {
   const m = S.me;
   const [a, b] = await Promise.all([db.collection('hw').where('branchId', '==', m.branchId).get(), db.collection('hwdone').where('studentUid', '==', m.uid).get()]);
@@ -2614,6 +2682,20 @@ async function renderHwStudent(v) {
     b.append(btn(dn ? '완료 취소' : '✔ 완료', dn ? B2 : 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 py-2 rounded-xl font-bold', () => setHwDone(w, !dn)));
     row.append(l, b); v.append(row);
   });
+  // 자동 재시험 (숙제에서 틀린 문제)
+  const rts = Object.values(done).filter(x => rtLive(x, list)).sort((a, b) => (rtOpen(a) ? 0 : 1) - (rtOpen(b) ? 0 : 1) || b.createdAt - a.createdAt);
+  if (rts.length) {
+    v.append(h('div', 'text-sm font-bold text-slate-600 mt-6 mb-2', '🔁 재시험 · 남은 재시험 ' + rts.filter(rtOpen).length + '개'), h('p', 'text-xs text-slate-500 mb-2', '숙제에서 틀린 문제만 모았습니다. 다 맞힐 때까지 최대 ' + RT_MAX + '번 나갑니다.'));
+    rts.forEach(x => {
+      const op = rtOpen(x), late = op && x.due && x.due < today, nW = (x.w || []).length;
+      const row = h('div', 'p-4 border rounded-xl mb-2 flex flex-wrap items-center justify-between gap-3 ' + (x.passed ? 'border-emerald-200 bg-emerald-50' : x.ended ? 'border-slate-200 bg-slate-50' : late ? 'border-rose-300 bg-rose-50' : 'border-amber-200 bg-amber-50'));
+      const l = h('div', 'min-w-0 flex-grow');
+      l.append(h('div', 'font-bold text-slate-800 text-sm break-all', '[재시험] ' + x.title), h('div', 'text-xs mt-0.5 font-bold ' + (late ? 'text-rose-600' : 'text-slate-500'),
+        x.passed ? '✅ 통과' + (x.lastScore != null ? ' · ' + x.lastScore + '점' : '') : x.ended ? '⏹ ' + RT_MAX + '차까지 끝 · 마지막 ' + (x.lastScore != null ? x.lastScore + '점' : '-') : x.round + '차 · ' + (nW ? '틀린 문제 ' + nW + '개' : '자료 다시 풀기') + (x.due ? ' · 마감 ' + x.due + (late ? ' (기한 지남)' : '') : '')));
+      row.append(l); if (op) row.append(btn('재시험 풀기', 'bg-amber-500 hover:bg-amber-600 text-white text-xs px-3 py-2 rounded-xl font-bold', async () => rtSolve(x)));
+      v.append(row);
+    });
+  }
 }
 async function hwDialog(it) {
   const sup = S.me.role === 'super';
@@ -2630,11 +2712,32 @@ async function hwDialog(it) {
   card.append(h('div', LB, it ? '메모 (선택)' : '내용'));
   const memo = h('textarea', IN); memo.rows = 3; card.append(memo);
   card.append(h('div', LB, '대상'));
-  const tt = mk([['all', '전체 학생'], ['grade', '학년 선택'], ['student', '학생 선택']]), sub = mk([]); sub.classList.add('hidden'); card.append(tt, sub);
+  const tt = mk([['all', '전체 학생'], ['grade', '학년 선택'], ['student', '학생 선택 (여러 명)']]), sub = mk([]); sub.classList.add('hidden'); card.append(tt, sub);
+  /* 학생 선택: 체크박스로 여러 명 고르기 (학년 버튼으로 한 번에 고르기) */
+  const picked = new Set(), stuWrap = h('div', 'hidden space-y-1.5'), stuQ = h('input', IN), stuBar = h('div', 'flex flex-wrap gap-1'), stuBox = h('div', 'border border-slate-300 rounded-xl max-h-56 overflow-y-auto divide-y divide-slate-100'), stuCnt = h('div', 'text-xs font-bold text-indigo-700');
+  stuQ.placeholder = '🔍 이름 검색'; stuWrap.append(stuQ, stuBar, stuBox, stuCnt); card.append(stuWrap);
+  const drawStu = () => {
+    const q = stuQ.value.trim(); stuBox.innerHTML = '';
+    roster.filter(r => !q || r.name.includes(q)).forEach(r => {
+      const lb = h('label', 'flex items-center gap-2 px-3 py-2 text-sm font-bold text-slate-700 cursor-pointer hover:bg-slate-50'), cb = h('input', 'w-4 h-4 accent-indigo-700'); cb.type = 'checkbox'; cb.checked = picked.has(r.id);
+      cb.onchange = () => { cb.checked ? picked.add(r.id) : picked.delete(r.id); stuCnt.textContent = picked.size + '명 선택'; };
+      lb.append(cb, document.createTextNode(r.name + (r.grade ? ' (' + r.grade + ')' : ''))); stuBox.append(lb);
+    });
+    if (!roster.length) stuBox.append(h('div', 'px-3 py-3 text-xs text-slate-400', '선택할 학생이 없습니다.'));
+    stuCnt.textContent = picked.size + '명 선택';
+  };
+  const drawBar = () => {
+    stuBar.innerHTML = ''; const SB = 'text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700';
+    const GO = g => { const m = /^(초|중|고)(\d+)/.exec(g); return m ? '초중고'.indexOf(m[1]) * 10 + Number(m[2]) : 99; };
+    [...new Set(roster.map(r => r.grade).filter(Boolean))].sort((x, y) => GO(x) - GO(y) || x.localeCompare(y, 'ko')).forEach(g => stuBar.append(btn(g + ' 모두', SB, async () => { const gs = roster.filter(r => r.grade === g); const all = gs.every(r => picked.has(r.id)); gs.forEach(r => all ? picked.delete(r.id) : picked.add(r.id)); drawStu(); })));
+    stuBar.append(btn('전체 선택', SB, async () => { roster.forEach(r => picked.add(r.id)); drawStu(); }), btn('선택 해제', SB, async () => { picked.clear(); drawStu(); }));
+  };
+  stuQ.oninput = drawStu;
   let due = null; if (it) { card.append(h('div', LB, '마감일')); due = h('input', IN); due.type = 'date'; due.value = dayOf(Date.now() + 3 * 86400000); card.append(due); }
   const fillSub = () => {
-    sub.innerHTML = ''; sub.classList.toggle('hidden', tt.value === 'all');
-    const opts = tt.value === 'grade' ? [...new Set(roster.map(r => r.grade).filter(Boolean))].map(g => [g, g]) : roster.map(r => [r.id, r.name + (r.grade ? ' (' + r.grade + ')' : '')]);
+    sub.innerHTML = ''; sub.classList.toggle('hidden', tt.value !== 'grade'); stuWrap.classList.toggle('hidden', tt.value !== 'student');
+    [...picked].forEach(id => { if (!roster.some(r => r.id === id)) picked.delete(id); }); drawBar(); drawStu();
+    const opts = tt.value === 'grade' ? [...new Set(roster.map(r => r.grade).filter(Boolean))].map(g => [g, g]) : [];
     opts.forEach(([val, t]) => { const o = h('option', '', t); o.value = val; sub.append(o); });
   };
   const loadR = async () => { const u = await db.collection('users').where('branchId', '==', bid).where('role', '==', 'student').get(); roster = u.docs.map(d => ({ id: d.id, name: d.data().name, grade: d.data().grade || '' })).sort((a, b) => a.name.localeCompare(b.name, 'ko')); fillSub(); };
@@ -2644,7 +2747,11 @@ async function hwDialog(it) {
   row.append(btn('저장', 'flex-1 bg-indigo-900 hover:bg-indigo-800 text-white font-bold py-3 rounded-xl', async () => {
     if (!title.value.trim()) return alert('제목을 입력하세요.');
     let target = { type: 'all' };
-    if (tt.value !== 'all') { if (!sub.value) return alert(tt.value === 'grade' ? '선택할 학년이 없습니다.' : '선택할 학생이 없습니다.'); target = tt.value === 'grade' ? { type: 'grade', grade: sub.value } : { type: 'student', uid: sub.value, name: (roster.find(r => r.id === sub.value) || {}).name || '' }; }
+    if (tt.value === 'grade') { if (!sub.value) return alert('선택할 학년이 없습니다.'); target = { type: 'grade', grade: sub.value }; }
+    else if (tt.value === 'student') {
+      const ps = roster.filter(r => picked.has(r.id)); if (!ps.length) return alert('학생을 한 명 이상 고르세요.');
+      target = ps.length === 1 ? { type: 'student', uid: ps[0].id, name: ps[0].name } : { type: 'students', uids: ps.map(r => r.id), names: ps.map(r => r.name) };
+    }
     await db.collection('hw').add({ branchId: bid, kind: it ? 'hw' : 'notice', title: title.value.trim(), memo: memo.value.trim(), ...(it ? { itemId: it.id, itemName: it.name, folder: it.folder || '', due: due.value || '' } : {}), target, createdAt: Date.now(), by: S.me.uid });
     ov.remove(); toast('저장했습니다.'); setTimeout(() => toast(''), 1500); if (S.view === 'hw') await renderHw();
   }), btn('취소', 'flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl', async () => ov.remove()));
@@ -2656,7 +2763,7 @@ async function renderHwStaff(v) {
   top.append(h('h2', 'text-lg font-bold text-slate-800 mr-auto', '📝 숙제·알림장'));
   if (sup) { const sel = h('select', 'p-2 border border-slate-300 rounded-xl text-xs font-bold'); [{ id: 'main', academyName: '본원' }, ...S.branches].forEach(b => { const o = h('option', '', b.academyName); o.value = b.id; sel.append(o); }); sel.value = S.viewBranch; sel.onchange = () => { S.viewBranch = sel.value; safe(renderHw); }; top.append(sel); }
   top.append(btn('+ 알림 올리기', 'bg-amber-500 hover:bg-amber-600 text-white text-xs px-3 py-2 rounded-xl font-bold', () => hwDialog(null)));
-  v.append(top, h('p', 'text-xs text-slate-500 mb-4 pb-4 border-b border-slate-100', '숙제는 "📂 학습 자료실"에서 자료 옆의 [📝 숙제] 버튼으로 냅니다. 학생이 자료를 열면 "열어 봄"으로 자동 기록되고, 끝낸 뒤 학생이 [✔ 완료]를 누릅니다.'));
+  v.append(top, h('p', 'text-xs text-slate-500 mb-4 pb-4 border-b border-slate-100', '숙제는 "📂 학습 자료실"에서 자료 옆의 [📝 숙제] 버튼으로 냅니다. 학생이 자료를 열면 "열어 봄"으로 자동 기록되고, 끝낸 뒤 학생이 [✔ 완료]를 누릅니다. 숙제에서 틀린 문제가 있으면 틀린 문제만 모은 재시험(🔁)이 자동으로 나갑니다.'));
   toast('불러오는 중...');
   const [hs, ds, us, hist] = await Promise.all([db.collection('hw').where('branchId', '==', bid).get(), db.collection('hwdone').where('branchId', '==', bid).get(), db.collection('users').where('branchId', '==', bid).where('role', '==', 'student').get(), db.collection('history').where('branchId', '==', bid).get()]);
   toast('');
@@ -2671,8 +2778,8 @@ async function renderHwStaff(v) {
     const b = h('div', 'flex items-center gap-1.5');
     if (w.kind === 'hw') b.append(h('span', 'text-xs font-bold px-2 py-1 rounded-full ' + (tg.length && nDone === tg.length ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-700'), '완료 ' + nDone + ' / ' + tg.length));
     const det = h('div', 'hidden mt-3 pt-3 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-1.5');
-    if (w.kind === 'hw') { b.append(btn('현황', B2, async () => det.classList.toggle('hidden'))); tg.forEach(r => { const x = dmap[w.id + '_' + r.id] || {}; det.append(h('div', 'text-xs font-bold px-2 py-1.5 rounded-lg ' + (x.done ? 'bg-emerald-100 text-emerald-700' : x.opened ? 'bg-amber-100 text-amber-700' : 'bg-white text-slate-400 border border-slate-200'), r.name + ' ' + (x.done ? '✅' : x.opened ? '📖' : '⬜'))); }); if (!tg.length) det.append(h('div', 'text-xs text-slate-400', '대상 학생이 없습니다.')); }
-    b.append(btn('🗑', B2, async () => { if (!confirm('"' + w.title + '"을(를) 삭제할까요?')) return; const x = await db.collection('hwdone').where('hwId', '==', w.id).where('branchId', '==', bid).get(); await Promise.all(x.docs.map(d => d.ref.delete())); await db.collection('hw').doc(w.id).delete(); await renderHw(); }));
+    if (w.kind === 'hw') { b.append(btn('현황', B2, async () => det.classList.toggle('hidden'))); tg.forEach(r => { const x = dmap[w.id + '_' + r.id] || {}, rt = dmap[rtId(w.id, r.id)]; det.append(h('div', 'text-xs font-bold px-2 py-1.5 rounded-lg ' + (x.done ? 'bg-emerald-100 text-emerald-700' : x.opened ? 'bg-amber-100 text-amber-700' : 'bg-white text-slate-400 border border-slate-200'), r.name + ' ' + (x.done ? '✅' : x.opened ? '📖' : '⬜') + (rt ? ' · 🔁' + (rt.passed ? '통과' : rt.ended ? RT_MAX + '차 끝' : rt.round + '차') + (rt.lastScore != null ? ' ' + rt.lastScore + '점' : '') : ''))); }); if (!tg.length) det.append(h('div', 'text-xs text-slate-400', '대상 학생이 없습니다.')); }
+    b.append(btn('🗑', B2, async () => { if (!confirm('"' + w.title + '"을(를) 삭제할까요?')) return; const x = await db.collection('hwdone').where('hwId', '==', w.id).where('branchId', '==', bid).get(), xr = await db.collection('hwdone').where('hwId', '==', 'rt:' + w.id).where('branchId', '==', bid).get(); await Promise.all(x.docs.concat(xr.docs).map(d => d.ref.delete())); await db.collection('hw').doc(w.id).delete(); await renderHw(); }));
     hd.append(l, b); card.append(hd, det); v.append(card);
   });
   // 약점 리포트
