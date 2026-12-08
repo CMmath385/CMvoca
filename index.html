@@ -2977,7 +2977,10 @@ async function renderStudents() {
     sel.value = S.stuBranch; sel.onchange = () => { S.stuBranch = sel.value; safe(renderStudents); }; left.append(sel);
   }
   left.append(h('span', 'text-xs font-bold bg-indigo-50 text-indigo-700 px-2.5 py-1 rounded-full', sup ? list.length + '명 (제한 없음)' : list.length + ' / ' + MAX_STUDENTS + '명'));
-  top.append(left, btn('+ 학생 등록', B1, () => addStudent(bid, list.length)));
+  const acts = h('div', 'flex flex-wrap gap-2');
+  if (list.length) acts.append(btn('⬆ 전체 학년 승급', 'bg-violet-100 hover:bg-violet-200 text-violet-700 text-xs px-3 py-2 rounded-xl font-bold transition', async () => { if (await openGradeUp(bid)) await renderStudents(); }));
+  acts.append(btn('+ 학생 등록', B1, () => addStudent(bid, list.length)));
+  top.append(left, acts);
   const grid = h('div', 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4');
   if (!list.length) grid.append(h('div', 'col-span-full text-center py-12 text-slate-400 text-sm', '등록된 학생이 없습니다.'));
   list.forEach(s => {
@@ -2986,6 +2989,7 @@ async function renderStudents() {
     hd.append(h('span', 'font-bold text-slate-800 text-lg', s.name), h('span', 'text-xs bg-slate-100 text-indigo-600 px-2.5 py-1 rounded-full font-bold border border-slate-200', s.grade || ''));
     c.append(hd, h('div', 'text-xs text-slate-600 bg-white p-3 rounded-xl border border-slate-200', '🆔 아이디: ' + s.loginId),
       h('div', 'text-xs font-bold ' + (allowOn(s) ? 'text-violet-700' : 'text-slate-500'), '📂 볼 수 있는 자료: ' + (allowOn(s) ? '선택 ' + s.allow.length + '개' : '제한 없음')),
+      btn('✏️ 학년 수정', 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs py-2 rounded-xl font-bold', async () => { if (await openGradeEdit(s, bid)) await renderStudents(); }),
       btn('📂 볼 수 있는 폴더·파일 선택', 'bg-violet-100 hover:bg-violet-200 text-violet-700 text-xs py-2 rounded-xl font-bold', async () => { if (await openAllowPicker(s, bid)) await renderStudents(); }),
       btn('학생 삭제', 'text-rose-500 hover:bg-rose-50 text-xs py-2 rounded-xl font-bold border border-rose-200', async () => {
         if (!confirm(s.name + ' 학생을 삭제할까요? 삭제 즉시 로그인이 차단됩니다.')) return;
@@ -2994,6 +2998,79 @@ async function renderStudents() {
     grid.append(c);
   });
   v.append(top, grid);
+}
+/* ===== 학년 수정 · 전체 학년 승급 (학생 관리) =====
+   · 초6→중1, 중3→고1, 고3→졸업. 승급한 날은 users/<학생uid>.gradeUp 에 남겨 같은 해에 두 번 올리는 실수를 막음
+   · 학원관리 명부(mg stu)에 이름·학년이 같은 기록이 있으면 함께 바꿈 (명부에서 같은 학생이 둘로 나뉘지 않게) */
+const GRADES = ['초1', '초2', '초3', '초4', '초5', '초6', '중1', '중2', '중3', '고1', '고2', '고3', '졸업'];
+const gradeNorm = g => { const m = /^(초|중|고)(?:등학교|학교|등|학)?\s*([1-6])\s*(?:학년)?$/.exec((g || '').trim()); return m && GRADES.includes(m[1] + m[2]) ? m[1] + m[2] : ''; };
+const gradeNext = g => { const n = gradeNorm(g); return n ? GRADES[GRADES.indexOf(n) + 1] : ''; };
+async function saveGrades(bid, changes, extra) { // changes: [{ s: 학생, to: 새 학년 }]
+  const mg = (await db.collection('mg').where('branchId', '==', bid).where('kind', '==', 'stu').get()).docs.map(d => ({ id: d.id, ...d.data() }));
+  const ops = [], used = new Set();
+  changes.forEach(({ s, to }) => {
+    const one = [[db.collection('users').doc(s.id), { grade: to, ...(extra || {}) }]];
+    const m = s.grade && mg.find(r => !used.has(r.id) && r.name === s.name && r.grade === s.grade);
+    if (m) { used.add(m.id); one.push([db.collection('mg').doc(m.id), { grade: to }]); }
+    ops.push(one);
+  });
+  for (let i = 0; i < ops.length; i += 200) { const b = db.batch(); ops.slice(i, i + 200).flat().forEach(([ref, v]) => b.update(ref, v)); await b.commit(); }
+  EA.rosterFor = null; // 평가 출제 화면의 학생 명단을 새 학년으로 다시 불러오게 함
+}
+function gradeDialog(title, desc, body, okText, onOk) { // 저장하면 true, 취소하면 false
+  return new Promise(resolve => {
+    const ov = h('div', 'fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4'), card = h('div', 'bg-white rounded-2xl shadow-2xl max-w-lg w-full p-5 max-h-full overflow-y-auto'), row = h('div', 'flex gap-2 pt-4');
+    const done = v => { ov.remove(); resolve(v); };
+    const ok = btn(okText, 'flex-1 bg-indigo-900 hover:bg-indigo-800 text-white font-bold py-3 rounded-xl disabled:opacity-50', async () => {
+      ok.disabled = true;
+      try { if (await onOk()) done(true); }
+      catch (e) { toast(''); alert('학년을 저장하지 못했습니다.\n' + (e.message || e.code)); }
+      finally { ok.disabled = false; }
+    });
+    row.append(ok, btn('취소', 'flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl', async () => done(false)));
+    card.append(h('h3', 'text-base font-bold text-slate-800 mb-1', title), h('p', 'text-xs text-slate-500 mb-3 whitespace-pre-line', desc), body, row);
+    ov.append(card); document.body.append(ov);
+  });
+}
+function openGradeEdit(s, bid) {
+  const sel = h('select', 'w-full p-3 border border-slate-300 rounded-xl text-sm font-bold bg-white'), cur = s.grade || '';
+  (GRADES.includes(cur) ? GRADES : [cur, ...GRADES]).forEach(g => sel.append(new Option(g || '(학년 없음)', g)));
+  sel.value = cur;
+  return gradeDialog('✏️ ' + s.name + ' 학생 학년 수정', '현재 학년: ' + (cur || '없음'), sel, '저장', async () => {
+    if (sel.value === cur) return true;
+    toast('저장 중...'); await saveGrades(bid, [{ s, to: sel.value }]); toast(''); return true;
+  });
+}
+async function openGradeUp(bid) {
+  toast('학생 불러오는 중...');
+  const snap = await db.collection('users').where('branchId', '==', bid).where('role', '==', 'student').get(); toast('');
+  const ix = s => { const i = GRADES.indexOf(gradeNorm(s.grade)); return i < 0 ? 99 : i; };
+  const list = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => ix(a) - ix(b) || byName(a, b));
+  const recent = s => !!s.gradeUp && Date.now() - new Date(s.gradeUp + 'T00:00:00').getTime() < 180 * 86400000;
+  const picked = new Set(list.filter(s => gradeNext(s.grade) && !recent(s)).map(s => s.id));
+  const body = h('div'), bar = h('div', 'flex flex-wrap items-center gap-2 mb-2'), cnt = h('span', 'text-xs font-bold text-indigo-700 mr-auto'), box = h('div', 'border border-slate-200 rounded-xl divide-y divide-slate-100');
+  const SB = 'text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-slate-700';
+  const draw = () => {
+    cnt.textContent = '승급할 학생 ' + picked.size + '명 / 전체 ' + list.length + '명'; box.innerHTML = '';
+    list.forEach(s => {
+      const nx = gradeNext(s.grade), lb = h('label', 'flex items-center gap-2 px-3 py-2 text-sm ' + (nx ? 'cursor-pointer' : 'text-slate-400')), cb = h('input');
+      cb.type = 'checkbox'; cb.checked = picked.has(s.id); cb.disabled = !nx;
+      cb.onchange = () => { if (cb.checked) picked.add(s.id); else picked.delete(s.id); draw(); };
+      const r = h('span', 'ml-auto text-right text-xs font-bold ' + (picked.has(s.id) ? 'text-indigo-700' : 'text-slate-400'), nx ? s.grade + ' → ' + nx : s.grade === '졸업' ? '졸업' : (s.grade || '학년 없음') + ' · 학년 수정에서 직접 변경');
+      if (nx && recent(s)) r.append(h('span', 'block text-[11px] text-amber-700', s.gradeUp + '에 이미 승급함'));
+      lb.append(cb, h('span', 'font-bold', s.name), r); box.append(lb);
+    });
+  };
+  bar.append(cnt, btn('전체 선택', SB, async () => { list.forEach(s => { if (gradeNext(s.grade)) picked.add(s.id); }); draw(); }), btn('전체 해제', SB, async () => { picked.clear(); draw(); }));
+  body.append(bar, box); draw();
+  const bn = bid === 'main' ? '본원' : (S.branches.find(b => b.id === bid) || {}).academyName || S.me.academyName || '우리 지점';
+  return gradeDialog('⬆ 전체 학년 승급 — ' + bn, '체크한 학생의 학년을 한 학년씩 올립니다. 올리지 않을 학생은 체크를 빼세요.\n※ "학년"을 대상으로 낸 숙제·평가는 승급 후 새 학년 기준으로 보입니다. 진행 중인 것이 있으면 끝난 뒤 승급하세요.', body, '한 학년씩 올리기', async () => {
+    const ch = list.filter(s => picked.has(s.id)).map(s => ({ s, to: gradeNext(s.grade) }));
+    if (!ch.length) { alert('승급할 학생을 고르세요.'); return false; }
+    if (!confirm(bn + ' 학생 ' + ch.length + '명의 학년을 한 학년씩 올릴까요?')) return false;
+    toast('승급 중...'); await saveGrades(bid, ch, { gradeUp: dayOf(Date.now()) }); toast('');
+    alert(ch.length + '명의 학년을 올렸습니다.'); return true;
+  });
 }
 /* ===== 학생별 볼 수 있는 폴더·파일 선택 (학생 관리) =====
    · 지점에 공유된 자료만 목록에 나옴 (공유 선택형: shared array-contains 학생 지점 · 지점 전용형: branchId · 전체 공개형: 전체)
