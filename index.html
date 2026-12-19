@@ -92,6 +92,7 @@ body{font-family:'Pretendard',sans-serif}
 
       <section id="view-students" class="hidden"></section>
       <section id="view-history" class="hidden"></section>
+      <section id="view-report" class="hidden"></section>
       <section id="view-hw" class="hidden"></section>
       <section id="view-wrong" class="hidden"></section>
       <section id="view-weekly" class="hidden"></section>
@@ -335,7 +336,7 @@ async function openPendingCode() {
     S.folder = it.folder; S.folderId = it.parentId || null; S.fFiles = it.folder === 'F';
     if (it.branchId && S.me.role === 'super' && branchScoped()) S.viewBranch = it.branchId;
     S.tab = tabOf(it); buildSide(); S.view = 'content';
-    ['content', 'students', 'history', 'manage', 'settings', 'branches', 'pdflib', 'import', 'hw', 'wrong', 'weekly', 'monthly', 'exam', 'trash'].forEach(x => $('view-' + x).classList.toggle('hidden', x !== 'content'));
+    ['content', 'students', 'history', 'report', 'manage', 'settings', 'branches', 'pdflib', 'import', 'hw', 'wrong', 'weekly', 'monthly', 'exam', 'trash'].forEach(x => $('view-' + x).classList.toggle('hidden', x !== 'content'));
     try { await renderContent(); } catch (_) {}
   }
   qrOpenCard(it);
@@ -639,12 +640,12 @@ window.addEventListener('popstate', e => {
 });
 function setView(v) {
   S.view = v; navPush();
-  ['content', 'students', 'history', 'manage', 'settings', 'branches', 'pdflib', 'import', 'hw', 'wrong', 'weekly', 'monthly', 'exam', 'trash'].forEach(x => $('view-' + x).classList.toggle('hidden', x !== v));
+  ['content', 'students', 'history', 'report', 'manage', 'settings', 'branches', 'pdflib', 'import', 'hw', 'wrong', 'weekly', 'monthly', 'exam', 'trash'].forEach(x => $('view-' + x).classList.toggle('hidden', x !== v));
   $('side').parentElement.classList.toggle('hidden', v !== 'content' && v !== 'manage');
   const views = [['content', '📂 학습 자료실'], ['hw', '📝 숙제·알림장']];
   if (S.me.role === 'student' && !S.wbHidden) views.splice(1, 0, ['wordbattle', '⚔️ WORD BATTLE']); // 별도 페이지(/word-battle/)로 이동. 선생님이 숨기면 안 보임
   if (S.me.role === 'student') views.push(['wrong', '🔁 오답문제'], ['weekly', '📅 주간평가'], ['monthly', '🗓️ 월말평가']);
-  if (S.me.role !== 'student') views.push(['students', '👨‍🎓 학생 관리'], ['history', '📊 학습 이력']);
+  if (S.me.role !== 'student') views.push(['students', '👨‍🎓 학생 관리'], ['history', '📊 학습 이력'], ['report', '📝 주간 리포트']);
   if (S.me.role !== 'student') views.push(['settings', S.me.role === 'sub' ? '⚙️ 학원 설정' : '⚙️ 본원 로고']);
   if (S.me.role === 'super') views.push(['branches', '🏛️ 지점 관리'], ['pdflib', '📚 PDF 자료실'], ['import', '💾 백업·가져오기']);
   if (S.me.role !== 'student') views.push(['trash', '🗑 휴지통']);
@@ -652,7 +653,7 @@ function setView(v) {
   const nav = $('view-nav'); nav.innerHTML = '';
   nav.classList.toggle('hidden', views.length < 2);
   views.forEach(([id, label]) => nav.append(btn(label, 'flex-1 py-2 rounded-lg text-xs font-bold ' + ((v === id || ((v === 'manage' || v === 'exam') && id === 'content')) ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'), () => id === 'wordbattle' ? (location.href = 'word-battle/') : setView(id))));
-  safe(async () => { if (v === 'content') await renderContent(); else if (v === 'students') await renderStudents(); else if (v === 'branches') await renderBranches(); else if (v === 'pdflib') await renderPdfLib(); else if (v === 'history') await renderHistory(); else if (v === 'settings') renderSettings(); else if (v === 'hw') await renderHw(); else if (v === 'wrong') await renderWrong(); else if (v === 'weekly') await renderEval('weekly'); else if (v === 'monthly') await renderEval('monthly'); else if (v === 'exam') await renderExamAdmin(); else if (v === 'trash') await renderTrash(); });
+  safe(async () => { if (v === 'content') await renderContent(); else if (v === 'students') await renderStudents(); else if (v === 'branches') await renderBranches(); else if (v === 'pdflib') await renderPdfLib(); else if (v === 'history') await renderHistory(); else if (v === 'report') await renderReport(); else if (v === 'settings') renderSettings(); else if (v === 'hw') await renderHw(); else if (v === 'wrong') await renderWrong(); else if (v === 'weekly') await renderEval('weekly'); else if (v === 'monthly') await renderEval('monthly'); else if (v === 'exam') await renderExamAdmin(); else if (v === 'trash') await renderTrash(); });
 }
 
 /* ===== 학습 자료 ===== */
@@ -3542,6 +3543,351 @@ async function addScore() {
   const now = Date.now();
   await db.collection('history').add({ branchId: bid, studentName: name, title, kind: 'score', correct, total, score: Math.round(correct / total * 100), ts: now, day: dayOf(now), expireAt: firebase.firestore.Timestamp.fromMillis(now + KEEP) });
   await renderHistory();
+}
+/* ===== 주간 리포트 (학습 이력 + 과목 진도·점수 + 주간평가 → 학생별 리포트·카톡 보내기) ===== */
+// 입력값은 mg 컬렉션(kind 'rpt')에 지점별로 저장: t 'prog'(날짜·과목 진도·점수) · 'week'(주간평가 점수) · 'abs'(주간평가 결석)
+const RP_SUBJ = [['eng', '영어'], ['math', '수학'], ['sci', '과학'], ['kor', '국어'], ['his', '한국사'], ['soc', '사회']];
+const RP_SN = Object.fromEntries(RP_SUBJ);
+const RP_TOPIC = { math: '수학은', sci: '과학은', kor: '국어는', his: '한국사는', soc: '사회는' };
+const RP_KIND = { day: '일간', week: '주간', month: '월간', card: '성적표' };
+const RP = { bid: null, recs: [], subRecs: [], ent: {}, week: {}, abs: {}, students: [], dates: [] };
+const rpHex = s => [...new TextEncoder().encode(s)].map(b => b.toString(16).padStart(2, '0')).join('');
+const rpId = (t, key, sub, name) => 'rpt_' + RP.bid + '_' + t + '_' + key + '_' + sub + '_' + rpHex(name);
+const rpPd = s => new Date(s + 'T00:00:00');
+const rpDs = d => dayOf(d.getTime());
+const rpMon = s => { const d = rpPd(s); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return rpDs(d); };
+const rpPrevWk = wk => { const d = rpPd(wk); d.setDate(d.getDate() - 7); return rpDs(d); };
+const rpAvg = a => a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null;
+const rpT = sec => { if (!sec) return '-'; const hh = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return hh ? hh + '시간 ' + m + '분' : m + '분'; };
+const rpScCls = v => v == null ? '' : v >= 90 ? 'rp-hi' : v >= 70 ? 'rp-mid' : 'rp-lo';
+const rpSc = v => v == null ? '-' : '<span class="' + rpScCls(v) + '">' + v + '점</span>';
+const rpKday = s => { const d = rpPd(s); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; };
+const rpRange = (a, b) => { if (a === b) return rpKday(a); const A = rpPd(a), Bd = rpPd(b); return A.getFullYear() === Bd.getFullYear() && A.getMonth() === Bd.getMonth() ? rpKday(a) + '~' + Bd.getDate() + '일' : rpKday(a) + '~' + rpKday(b); };
+// 과목: 자료가 든 큰 폴더(B 영어 · C 수학 · D 국어)로 정하고, 폴더가 없으면 자료 이름으로 짐작
+function rpSubjOf(r) {
+  const f = r.folder || '';
+  if (f === 'B') return 'eng'; if (f === 'C') return 'math'; if (f === 'D') return 'kor';
+  const m = r.title || '';
+  if (/유리수|순환소수|식의\s*계산|^\d+\s*단원|학습문제풀이|확인문제|방정식|부등식|함수|도형|확률|인수분해|제곱근|수학/.test(m)) return 'math';
+  if (/음운|문학|비문학|국어|^\d+강\s*(개념학습|문제풀이|개념영상)/.test(m)) return 'kor';
+  if (/과학/.test(m)) return 'sci'; if (/한국사/.test(m)) return 'his'; if (/사회/.test(m)) return 'soc';
+  return 'eng';
+}
+function rpCss() {
+  if ($('rp-css')) return;
+  const s = h('style'); s.id = 'rp-css';
+  s.textContent = `.rp{--rbg:#fbf6ee;--rcard:#fffdf9;--rink:#2b2420;--rsub:#7a6e66;--rline:#eadfce;--rred:#9b2c3a;--rgreen:#3f7d58;--ramber:#b7791f;--rblue:#2f5d8a;background:var(--rbg);color:var(--rink);border-radius:18px;padding:16px;font-size:15px;word-break:keep-all}
+.rp *{box-sizing:border-box}.rp .rp-pill{display:inline-block;border:1px solid var(--rline);background:#fff;border-radius:999px;padding:4px 12px;font-size:12px;color:var(--rred);font-weight:700}
+.rp h1{font-size:22px;font-weight:800;margin:8px 0 2px}.rp .rp-muted{color:var(--rsub);font-size:13px}
+.rp .rp-top{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px;margin-bottom:12px}
+.rp .rp-ctl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--rcard);border:1px solid var(--rline);border-radius:14px;padding:10px;margin-bottom:10px}
+.rp select,.rp input[type=date]{font:inherit;padding:7px 10px;border:1px solid var(--rline);border-radius:10px;background:#fff}
+.rp .rp-tabs{display:flex;gap:4px;background:#f3eadc;border-radius:12px;padding:4px}
+.rp .rp-tabs button{border:0;background:transparent;padding:7px 14px;border-radius:9px;cursor:pointer;color:var(--rsub);font-weight:700}
+.rp .rp-tabs button.on{background:#fff;color:var(--rred);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.rp .rp-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--rline);border-radius:999px;padding:5px 12px;background:#fff;cursor:pointer;font-weight:700;font-size:14px}
+.rp .rp-chip.on{border-color:var(--rred);color:var(--rred);background:#fbeef0}.rp .rp-chip input{accent-color:var(--rred)}
+.rp .rp-btn{border:1px solid var(--rred);background:var(--rred);color:#fff;border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer;min-height:40px}
+.rp .rp-btn.ghost{background:#fff;color:var(--rred)}
+.rp .rp-rng{color:var(--rred);font-weight:800}
+.rp .rp-card{background:var(--rcard);border:1px solid var(--rline);border-radius:16px;padding:16px;margin-bottom:12px;overflow-x:auto}
+.rp .rp-card h2{font-size:16px;font-weight:800;margin:0 0 10px}
+.rp .rp-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-bottom:12px}
+.rp .rp-kpi{background:var(--rcard);border:1px solid var(--rline);border-radius:14px;padding:12px;text-align:center}
+.rp .rp-kpi b{display:block;font-size:22px}.rp .rp-kpi>span{font-size:12px;color:var(--rsub)}
+.rp table{width:100%;border-collapse:collapse;font-size:14px}
+.rp th{font-size:12px;color:var(--rsub);font-weight:700;text-align:left;border-bottom:1px solid var(--rline);padding:6px}
+.rp td{padding:7px 6px;border-bottom:1px solid #f1e8da;vertical-align:top}
+.rp td.n,.rp th.n{text-align:right;white-space:nowrap}.rp td b,.rp td:first-child{white-space:nowrap}
+.rp .rp-w{color:var(--rsub);font-size:12px}
+.rp .rp-tag{display:inline-block;font-size:11px;border-radius:999px;padding:2px 8px;font-weight:800;margin:1px 2px 1px 0;white-space:nowrap}
+.rp .t-red{background:#f8e3e5;color:var(--rred)}.rp .t-green{background:#e2f0e6;color:var(--rgreen)}.rp .t-amber{background:#fbefd9;color:var(--ramber)}.rp .t-blue{background:#e3ecf6;color:var(--rblue)}
+.rp .rp-hi{color:var(--rgreen);font-weight:800}.rp .rp-mid{color:var(--ramber);font-weight:800}.rp .rp-lo{color:var(--rred);font-weight:800}
+.rp tr.rp-abs td{background:#fdf1f1}
+.rp .rp-line{font-size:15px;line-height:1.65}.rp .rp-sum{font-size:15px;line-height:1.65;margin:0}
+.rp td.rp-sumc{font-size:13px;color:#4a3f38;min-width:220px;white-space:normal}
+.rp .rp-ent{font:inherit;font-size:14px;padding:6px 8px;border:1px solid var(--rline);border-radius:8px;background:#fff;min-width:120px;width:100%}
+.rp .rp-ent.sc{width:64px;min-width:64px;text-align:right}.rp .rp-ent.saved{border-color:var(--rgreen)}
+.rp .rp-grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}`;
+  document.head.append(s);
+}
+
+async function renderReport() {
+  rpCss();
+  const sup = S.me.role === 'super';
+  if (!S.rp) {
+    let picked = RP_SUBJ.map(x => x[0]);
+    try { const v = JSON.parse(localStorage.getItem('cmRpSubj') || 'null'); if (Array.isArray(v) && v.length) picked = v.filter(k => RP_SN[k]); } catch (_) {}
+    if (!picked.includes('eng')) picked.unshift('eng');
+    S.rp = { view: 'week', who: '', d1: '', d2: '', picked, bid: null };
+  }
+  const v = $('view-report'); v.innerHTML = '';
+  toast('리포트 불러오는 중...');
+  // 지점: 본원 관리자는 지점을 고르고(처음엔 가장 최근 학습 기록이 있는 지점), 지점 원장은 자기 지점
+  let bid = sup ? S.rp.bid : S.me.uid;
+  if (sup && !bid) {
+    try { const l = await db.collection('history').orderBy('ts', 'desc').limit(1).get(); bid = l.empty ? 'main' : (l.docs[0].data().branchId || 'main'); } catch (_) { bid = 'main'; }
+  }
+  S.rp.bid = bid; RP.bid = bid;
+  const [hs, us, ms] = await Promise.all([
+    db.collection('history').where('branchId', '==', bid).get(),
+    db.collection('users').where('branchId', '==', bid).where('role', '==', 'student').get(),
+    db.collection('mg').where('branchId', '==', bid).where('kind', '==', 'rpt').get()
+  ]);
+  toast('');
+  RP.recs = []; RP.subRecs = []; RP.ent = {}; RP.week = {}; RP.abs = {};
+  const names = new Set(us.docs.map(d => d.data().name).filter(Boolean));
+  hs.docs.forEach(d => {
+    const x = d.data(); if (x.score == null || !x.studentName) return; // 점수가 비어 있는 기록은 넣지 않음
+    const ts = x.kind === 'study' ? (x.startTs || x.ts) : x.ts, dt = new Date(ts);
+    const r = { d: x.day || dayOf(ts), t: String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'), s: x.studentName, m: x.title || '-', sec: x.durationSec || 0,
+      c: x.correct != null ? x.correct : null, n: x.total || null, sc: x.score, w: [...new Set(x.wrong || [])], sub: rpSubjOf(x) };
+    if (r.c == null && r.n) r.c = Math.round(r.sc * r.n / 100);
+    names.add(r.s); (r.sub === 'eng' ? RP.recs : RP.subRecs).push(r);
+  });
+  const byT = (a, b) => (a.d + a.t).localeCompare(b.d + b.t);
+  RP.recs.sort(byT); RP.subRecs.sort(byT);
+  ms.docs.forEach(d => { const x = d.data(); if (x.t === 'prog') RP.ent[d.id] = x; else if (x.t === 'week') RP.week[d.id] = x; else if (x.t === 'abs') RP.abs[d.id] = x; names.add(x.s); });
+  RP.students = [...names].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ko'));
+  RP.dates = [...new Set(RP.recs.concat(RP.subRecs).map(r => r.d))].sort();
+  if (!S.rp.d2) S.rp.d2 = RP.dates[RP.dates.length - 1] || today();
+  if (!S.rp.d1) rpSetStart();
+  if (S.rp.who && !RP.students.includes(S.rp.who)) S.rp.who = '';
+
+  const root = h('div', 'rp'); root.id = 'rp-root'; v.append(root);
+  // 위쪽 조작 영역 (캡처에는 들어가지 않음)
+  const ctl = h('div', 'rp-ctl');
+  const tabs = h('div', 'rp-tabs');
+  Object.entries(RP_KIND).forEach(([k, t]) => { const b = h('button', S.rp.view === k ? 'on' : '', t); b.onclick = () => { S.rp.view = k; rpSetStart(); rpDraw(); }; tabs.append(b); });
+  ctl.append(tabs);
+  if (sup) {
+    const bs = h('select'); bs.setAttribute('aria-label', '지점');
+    [{ id: 'main', academyName: '본원' }, ...S.branches].forEach(b => { const o = h('option', '', b.academyName); o.value = b.id; bs.append(o); });
+    bs.value = bid; bs.onchange = () => { S.rp.bid = bs.value; S.rp.who = ''; S.rp.d1 = ''; S.rp.d2 = ''; safe(renderReport); }; ctl.append(bs);
+  }
+  const ss = h('select'); ss.id = 'rp-who'; ss.setAttribute('aria-label', '학생');
+  [''].concat(RP.students).forEach(n => { const o = h('option', '', n || '전체 학생 (선생님 화면)'); o.value = n; ss.append(o); });
+  ss.value = S.rp.who; ss.onchange = () => { S.rp.who = ss.value; rpDraw(); }; ctl.append(ss);
+  const d1 = h('input'); d1.type = 'date'; d1.id = 'rp-d1'; d1.setAttribute('aria-label', '시작일');
+  const d2 = h('input'); d2.type = 'date'; d2.id = 'rp-d2'; d2.setAttribute('aria-label', '종료일');
+  d1.onchange = () => { S.rp.d1 = d1.value; rpDraw(); }; d2.onchange = () => { S.rp.d2 = d2.value || today(); rpSetStart(); rpDraw(); };
+  const lbl = h('b', 'rp-rng'); lbl.id = 'rp-lbl';
+  ctl.append(d1, h('span', '', '~'), d2, lbl);
+  const ctl2 = h('div', 'rp-ctl'); ctl2.append(h('span', 'rp-muted', '과목'));
+  RP_SUBJ.forEach(([k, n]) => {
+    const l = h('label', 'rp-chip' + (S.rp.picked.includes(k) ? ' on' : '')), c = h('input'); c.type = 'checkbox'; c.checked = S.rp.picked.includes(k); c.disabled = k === 'eng';
+    c.onchange = () => { l.classList.toggle('on', c.checked); S.rp.picked = RP_SUBJ.map(x => x[0]).filter(x => x === 'eng' || (x === k ? c.checked : S.rp.picked.includes(x))); try { localStorage.setItem('cmRpSubj', JSON.stringify(S.rp.picked)); } catch (_) {} rpDraw(); };
+    l.append(c, document.createTextNode(' ' + n)); ctl2.append(l);
+  });
+  const acts = h('div', 'rp-ctl'); acts.id = 'rp-acts';
+  root.append(ctl, ctl2, acts);
+  const out = h('div'); out.id = 'rp-out'; root.append(out);
+  root.addEventListener('change', e => { const el = e.target; if (el.classList.contains('rp-ent')) safe(() => rpSave(el)); else if (el.classList.contains('rp-absck')) safe(() => rpSaveAbs(el)); });
+  rpDraw();
+}
+function rpSetStart() {
+  const e = S.rp.d2 || today(), d = rpPd(e); let st = e;
+  if (S.rp.view === 'week') st = rpMon(e);
+  else if (S.rp.view === 'month') st = rpDs(new Date(d.getFullYear(), d.getMonth(), 1));
+  else if (S.rp.view === 'card') st = RP.dates[0] && RP.dates[0] < e ? RP.dates[0] : e;
+  S.rp.d1 = st;
+}
+async function rpSave(el) {
+  const { t, key, s, sub, f } = el.dataset, val = el.value.trim();
+  if (f === 'sc' && val !== '' && isNaN(+val)) { el.value = ''; return alert('점수는 숫자로 입력하세요.'); }
+  const sc = f === 'sc' ? (val === '' ? null : Math.max(0, Math.min(100, Math.round(+val)))) : undefined;
+  const id = rpId(t, key, sub, s), store = t === 'week' ? RP.week : RP.ent;
+  const cur = Object.assign(t === 'week' ? { w: key, sc: null } : { d: key, prog: '', sc: null }, store[id] || {}, { kind: 'rpt', t, branchId: RP.bid, s, sub });
+  if (f === 'prog') cur.prog = val; else cur.sc = sc;
+  if (!cur.prog && cur.sc == null) { delete store[id]; await db.collection('mg').doc(id).delete(); }
+  else { cur.updatedAt = Date.now(); store[id] = cur; await db.collection('mg').doc(id).set(cur); }
+  el.classList.add('saved'); setTimeout(() => el.classList.remove('saved'), 1200);
+  rpDrawSoon();
+}
+async function rpSaveAbs(el) {
+  const { key, s } = el.dataset, id = rpId('abs', key, 'all', s);
+  if (el.checked) { const doc = { kind: 'rpt', t: 'abs', branchId: RP.bid, w: key, s, sub: 'all', updatedAt: Date.now() }; await db.collection('mg').doc(id).set(doc); RP.abs[id] = doc; }
+  else { await db.collection('mg').doc(id).delete(); delete RP.abs[id]; }
+  rpDraw();
+}
+let rpTimer = null;
+function rpDrawSoon() { clearTimeout(rpTimer); rpTimer = setTimeout(() => { const a = document.activeElement; if (a && a.classList && a.classList.contains('rp-ent')) return rpDrawSoon(); rpDraw(); }, 400); }
+
+// ---- 계산 ----
+function rpStats(rs) {
+  const scs = rs.filter(r => r.sc != null).map(r => r.sc), wc = {}, mats = {};
+  rs.forEach(r => { r.w.forEach(w => wc[w] = (wc[w] || 0) + 1); mats[r.m] = (mats[r.m] || 0) + 1; });
+  return { n: rs.length, avg: rpAvg(scs), sec: rs.reduce((a, r) => a + r.sec, 0), days: new Set(rs.map(r => r.d)).size,
+    wrong: Object.entries(wc).sort((a, b) => b[1] - a[1]), mats: Object.entries(mats).sort((a, b) => b[1] - a[1]) };
+}
+const rpMan = () => S.rp.picked.filter(k => k !== 'eng');
+const rpEnts = (a, b, s, sub) => Object.values(RP.ent).filter(e => e.d >= a && e.d <= b && (!s || e.s === s) && e.sub === sub).sort((x, y) => x.d.localeCompare(y.d));
+const rpSrecs = (a, b, s, sub) => RP.subRecs.filter(r => r.d >= a && r.d <= b && (!s || r.s === s) && r.sub === sub);
+const rpSubScores = (a, b, s, sub) => rpEnts(a, b, s, sub).filter(e => e.sc != null).map(e => e.sc).concat(rpSrecs(a, b, s, sub).map(r => r.sc));
+const rpSubAvg = (a, b, s, sub, eng) => sub === 'eng' ? eng.avg : rpAvg(rpSubScores(a, b, s, sub));
+const rpWsc = (wk, s, k) => { const e = RP.week[rpId('week', wk, k, s)]; return e ? e.sc : null; };
+const rpIsAbs = (wk, s) => !!RP.abs[rpId('abs', wk, 'all', s)];
+const rpMat = (st, k = 2) => st.mats.slice(0, k).map(([m, c]) => esc(m) + ' ' + c + '건').join(', ') + (st.mats.length > k ? ' 외 ' + (st.mats.length - k) + '종' : '');
+const rpWrong = (st, k = 5) => st.wrong.slice(0, k).map(([w]) => esc(w)).join(', ');
+function rpBadges(st, kind) {
+  const b = [];
+  if (kind === 'week' && st.days >= 5) b.push(['개근', 't-red']);
+  if (kind === 'month' && st.days >= 15) b.push(['꾸준함', 't-red']);
+  if (st.avg != null && st.avg >= 90) b.push(['영어 고득점', 't-green']);
+  if (st.n >= 15) b.push(['열공 ' + st.n + '건', 't-blue']);
+  return b.map(([t, c]) => '<span class="rp-tag ' + c + '">' + t + '</span>').join('');
+}
+function rpOther(a, b, s) {
+  return rpMan().map(k => {
+    const es = rpEnts(a, b, s, k), rs = rpSrecs(a, b, s, k); if (!es.length && !rs.length) return '';
+    const prog = es.map(e => e.prog).filter(Boolean), av = rpAvg(rpSubScores(a, b, s, k));
+    const what = [rs.length ? rpMat(rpStats(rs), 1) : '', prog.length ? esc(prog[prog.length - 1]) : ''].filter(Boolean).join(', ');
+    return ' · <b>' + RP_SN[k] + '</b> ' + what + (av != null ? ' ' + rpSc(av) : '');
+  }).join('');
+}
+function rpOneLine(name, st, a, b, kind, withName) {
+  const other = rpOther(a, b, name), pre = withName ? '<b>' + esc(name) + '</b> — ' : '';
+  if (!st.n && !other) return pre + '<span class="rp-lo">학습 기록 없음</span>';
+  const eng = st.n ? '<b>영어</b> ' + rpMat(st) + (kind === 'day' ? '' : ' (' + st.days + '일)') + ' ' + rpSc(st.avg) + (st.wrong.length ? ' <span class="rp-w">오답: ' + rpWrong(st, 3) + '</span>' : '') : '<b>영어</b> <span class="rp-lo">기록 없음</span>';
+  return pre + eng + other;
+}
+function rpReview(name, st, a, b) {
+  let t;
+  if (!st.n) t = '이 기간 영어 학습 기록이 없어 확인이 필요합니다.';
+  else if (st.avg >= 90) t = '영어 ' + st.n + '건 학습, 평균 ' + st.avg + '점으로 우수합니다.';
+  else if (st.avg >= 70) t = '영어 ' + st.n + '건 학습, 평균 ' + st.avg + '점으로 양호하며 90점대를 목표로 합니다.';
+  else t = '영어 ' + st.n + '건 학습, 평균 ' + st.avg + '점으로 기본 복습이 필요합니다.';
+  if (st.wrong.length) t += ' 자주 틀린 ' + st.wrong.slice(0, 3).map(w => w[0]).join(', ') + '을(를) 다시 확인하세요.';
+  rpMan().forEach(k => {
+    const rs = rpSrecs(a, b, name, k), sc = rpSubScores(a, b, name, k); if (!sc.length) return;
+    const vv = rpAvg(sc), n = rs.length + rpEnts(a, b, name, k).filter(e => e.sc != null).length;
+    t += ' ' + RP_TOPIC[k] + ' ' + n + '건 평균 ' + vv + '점으로 ' + (vv >= 90 ? '우수합니다' : vv >= 70 ? '양호합니다' : '복습이 필요합니다') + '.';
+    const w = rpStats(rs).wrong.slice(0, 3).map(x => x[0]); if (w.length) t += ' 틀린 문항(' + w.join(', ') + ')을 다시 풀어 보세요.';
+  });
+  const wk = rpMon(b), wv = S.rp.picked.map(k => { const x = rpWsc(wk, name, k); return x != null ? RP_SN[k] + ' ' + x + '점' : ''; }).filter(Boolean);
+  if (wv.length) t += ' 주간평가: ' + wv.join(', ') + '.';
+  if (rpIsAbs(wk, name)) t += ' 이번 주 주간평가는 결석으로 다음 주에 재시험 예정입니다.';
+  else if (rpIsAbs(rpPrevWk(wk), name)) t += ' 지난주 결석한 주간평가를 이번 주에 재시험합니다.';
+  return t;
+}
+function rpTrend(rs) {
+  const by = {}; rs.forEach(r => (by[r.d] = by[r.d] || []).push(r.sc));
+  const pts = Object.keys(by).sort().map(d => [d, rpAvg(by[d])]);
+  if (pts.length < 2) return '<p class="rp-muted">점수 흐름은 이틀 이상 점수 기록이 있어야 그려집니다.</p>';
+  const W = 600, H = 170, L = 34, R = 22, T = 22, B = 28, x = i => L + i * (W - L - R) / (pts.length - 1), y = v => T + (100 - v) * (H - T - B) / 100;
+  let g = '';
+  [0, 50, 100].forEach(v => g += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#eadfce"/><text x="' + (L - 6) + '" y="' + (y(v) + 4) + '" font-size="11" text-anchor="end" fill="#7a6e66">' + v + '</text>');
+  g += '<path d="' + pts.map((p, i) => (i ? 'L' : 'M') + x(i) + ',' + y(p[1])).join('') + '" fill="none" stroke="#9b2c3a" stroke-width="2.5"/>';
+  pts.forEach((p, i) => g += '<circle cx="' + x(i) + '" cy="' + y(p[1]) + '" r="4" fill="#9b2c3a"><title>' + p[0] + ' 평균 ' + p[1] + '점</title></circle><text x="' + x(i) + '" y="' + (y(p[1]) - 8) + '" font-size="11" text-anchor="middle">' + p[1] + '</text><text x="' + x(i) + '" y="' + (H - 8) + '" font-size="11" text-anchor="middle" fill="#7a6e66">' + p[0].slice(5).replace('-', '/') + '</text>');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" role="img" aria-label="영어 날짜별 평균 점수">' + g + '</svg>';
+}
+function rpEntryCells(d, s) {
+  return rpMan().map(k => {
+    const e = RP.ent[rpId('prog', d, k, s)] || {}, at = 'data-t="prog" data-key="' + d + '" data-s="' + esc(s) + '" data-sub="' + k + '"';
+    return '<td><input class="rp-ent" ' + at + ' data-f="prog" value="' + esc(e.prog || '') + '" placeholder="' + RP_SN[k] + ' 진도" aria-label="' + esc(s) + ' ' + RP_SN[k] + ' 진도"></td><td><input class="rp-ent sc" ' + at + ' data-f="sc" inputmode="numeric" value="' + (e.sc ?? '') + '" placeholder="점수" aria-label="' + esc(s) + ' ' + RP_SN[k] + ' 점수"></td>';
+  }).join('');
+}
+function rpWeekBox(who, wk) {
+  const list = who ? [who] : RP.students, end = rpPd(wk); end.setDate(end.getDate() + 6);
+  const pw = rpPrevWk(wk), P = S.rp.picked;
+  const cell = (s, k) => { const x = rpWsc(wk, s, k); if (who) return '<td>' + rpSc(x) + '</td>'; return '<td><input class="rp-ent sc" data-t="week" data-key="' + wk + '" data-s="' + esc(s) + '" data-sub="' + k + '" data-f="sc" inputmode="numeric" value="' + (x ?? '') + '" placeholder="점수" aria-label="' + esc(s) + ' ' + RP_SN[k] + ' 주간평가 점수"></td>'; };
+  const tags = s => (rpIsAbs(wk, s) ? ' <span class="rp-tag t-red">다음주 재시험</span>' : '') + (rpIsAbs(pw, s) ? ' <span class="rp-tag t-amber">지난주 결석 · 이번주 재시험</span>' : '');
+  const absCell = s => who ? '<td>' + (rpIsAbs(wk, s) ? '<span class="rp-tag t-red">결석 · 다음주 재시험</span>' : '') + (rpIsAbs(pw, s) ? ' <span class="rp-tag t-amber">지난주 결석 · 이번주 재시험</span>' : '') + (!rpIsAbs(wk, s) && !rpIsAbs(pw, s) ? '-' : '') + '</td>'
+    : '<td style="white-space:nowrap"><label><input type="checkbox" class="rp-absck" data-key="' + wk + '" data-s="' + esc(s) + '"' + (rpIsAbs(wk, s) ? ' checked' : '') + ' aria-label="' + esc(s) + ' 결석, 다음주 재시험"> 결석</label>' + tags(s) + '</td>';
+  return '<div class="rp-card"><h2>주간평가 성적 <span class="rp-muted">(' + rpRange(wk, rpDs(end)) + ' 주)</span></h2><table><thead><tr><th>학생</th>' + P.map(k => '<th>' + RP_SN[k] + '</th>').join('') + '<th>결석 · 재시험</th></tr></thead><tbody>' +
+    list.map(s => '<tr class="' + (rpIsAbs(wk, s) ? 'rp-abs' : '') + '"><td><b>' + esc(s) + '</b></td>' + P.map(k => cell(s, k)).join('') + absCell(s) + '</tr>').join('') + '</tbody></table>' +
+    (who ? '' : '<p class="rp-muted">결석으로 주간평가를 못 본 학생은 "결석"에 체크하세요. 다음 주 칸에 재시험 대상으로 표시됩니다.</p>') + '</div>';
+}
+// 학생 한 명의 리포트 (화면·캡처 공용)
+function rpStudentHtml(who, a, b) {
+  const view = S.rp.view, date = b, inR = RP.recs.filter(r => r.d >= a && r.d <= b && r.s === who), st = rpStats(inR), M = rpMan();
+  let x = '<div class="rp-top"><div><span class="rp-pill">' + esc(acadName() || '최강수학메이드영어학원') + '</span><h1>' + esc(who) + ' · ' + RP_KIND[view] + ' 리포트</h1><div class="rp-muted">' + rpRange(a, b) + '</div></div></div>';
+  x += rpWeekBox(who, rpMon(date));
+  x += '<div class="rp-kpis"><div class="rp-kpi"><b>' + st.n + '</b><span>영어 학습 건수</span></div>' + S.rp.picked.map(k => '<div class="rp-kpi"><b>' + rpSc(rpSubAvg(a, b, who, k, st)) + '</b><span>' + RP_SN[k] + ' 평균</span></div>').join('') + '</div>';
+  x += '<div class="rp-card"><h2>총평</h2>' + rpBadges(st, view) + '<div class="rp-line" style="margin:4px 0 8px">' + rpOneLine(who, st, a, b, view, false) + '</div><p class="rp-sum">' + esc(rpReview(who, st, a, b)) + '</p></div>';
+  if (view === 'card') x += '<div class="rp-grid2"><div class="rp-card"><h2>영어 점수 흐름</h2>' + rpTrend(inR) + '</div><div class="rp-card"><h2>자주 틀린 단어·문항</h2>' + (st.wrong.length ? st.wrong.slice(0, 10).map(([w, c]) => '<span class="rp-tag t-red">' + esc(w) + (c > 1 ? ' ×' + c : '') + '</span>').join('') : '<p class="rp-muted">없음</p>') + '</div></div>';
+  M.forEach(k => {
+    const rows = rpEnts(a, b, who, k).map(e => ({ d: e.d, what: e.prog || '-', q: '-', sc: e.sc, w: '-' }))
+      .concat(rpSrecs(a, b, who, k).map(r => ({ d: r.d, what: r.m, q: r.n ? r.c + '/' + r.n : '-', sc: r.sc, w: r.w.join(', ') || '-' }))).sort((p, q) => p.d.localeCompare(q.d));
+    if (!rows.length) return; // 기록이 없는 과목 칸은 학생 리포트에서 뺌
+    x += '<div class="rp-card"><h2>' + RP_SN[k] + ' 학습 기록</h2><table><thead><tr><th>날짜</th><th>학습 내용</th><th class="n">문항</th><th class="n">점수</th><th>틀린 문항</th></tr></thead><tbody>' +
+      (rows.length ? rows.map(r => '<tr><td>' + r.d.slice(5).replace('-', '/') + ' (' + '일월화수목금토'[rpPd(r.d).getDay()] + ')</td><td>' + esc(r.what) + '</td><td class="n">' + esc(r.q) + '</td><td class="n">' + rpSc(r.sc) + '</td><td class="rp-w">' + esc(r.w) + '</td></tr>').join('') : '<tr><td colspan="5" class="rp-muted">기록 없음</td></tr>') + '</tbody></table></div>';
+  });
+  x += '<div class="rp-card"><h2>영어 학습 기록</h2><table><thead><tr><th>날짜</th><th>학습 자료</th><th class="n">문항</th><th class="n">점수</th><th class="n">시간</th><th>오답</th></tr></thead><tbody>' +
+    (inR.length ? inR.map(r => '<tr><td>' + r.d.slice(5) + ' ' + r.t + '</td><td>' + esc(r.m) + '</td><td class="n">' + (r.n ? r.c + '/' + r.n : '-') + '</td><td class="n">' + rpSc(r.sc) + '</td><td class="n">' + rpT(r.sec) + '</td><td class="rp-w">' + (r.w.map(esc).join(', ') || '-') + '</td></tr>').join('') : '<tr><td colspan="6" class="rp-muted">기록 없음</td></tr>') + '</tbody></table></div>';
+  return x;
+}
+function rpDraw() {
+  const out = $('rp-out'); if (!out) return;
+  let a = S.rp.d1 || S.rp.d2, b = S.rp.d2; if (a > b) [a, b] = [b, a];
+  $('rp-d1').value = a; $('rp-d2').value = b; $('rp-lbl').textContent = rpRange(a, b);
+  [...document.querySelectorAll('#rp-root .rp-tabs button')].forEach((x, i) => x.classList.toggle('on', Object.keys(RP_KIND)[i] === S.rp.view));
+  const who = S.rp.who, acts = $('rp-acts'); acts.innerHTML = '';
+  if (who) {
+    acts.append(h('span', 'rp-muted', '학생 화면: 이 화면 그대로 이미지로 보냅니다.'));
+    const b1 = h('button', 'rp-btn', '🖼 카톡 보내기'); b1.onclick = () => safe(() => rpSend(who, a, b)); acts.append(b1);
+    out.innerHTML = '<div id="rp-cap">' + rpStudentHtml(who, a, b) + '</div>';
+    return;
+  }
+  acts.append(h('span', 'rp-muted', '선생님 화면: 진도·점수·주간평가를 입력하세요. 학생을 고르면 학생 화면이 됩니다.'));
+  const b2 = h('button', 'rp-btn ghost', '🖼 학생 전원 이미지 저장'); b2.onclick = () => safe(() => rpSaveAll(a, b)); acts.append(b2);
+  const inR = RP.recs.filter(r => r.d >= a && r.d <= b), all = rpStats(inR), M = rpMan(), view = S.rp.view;
+  let x = '<div class="rp-top"><div><span class="rp-pill">' + esc(acadName() || '최강수학메이드영어학원') + '</span><h1>전체 학생 · ' + RP_KIND[view] + ' 리포트</h1><div class="rp-muted">' + rpRange(a, b) + '</div></div></div>';
+  x += rpWeekBox('', rpMon(b));
+  x += '<div class="rp-kpis"><div class="rp-kpi"><b>' + all.n + '</b><span>영어 학습 건수</span></div>' + S.rp.picked.map(k => '<div class="rp-kpi"><b>' + rpSc(rpSubAvg(a, b, '', k, all)) + '</b><span>' + RP_SN[k] + ' 평균</span></div>').join('') + '</div>';
+  if (M.length) x += '<div class="rp-card"><h2>과목 진도·점수 입력 (' + b + ')</h2><table><thead><tr><th>학생</th>' + M.map(k => '<th>' + RP_SN[k] + ' 진도</th><th class="n">점수</th>').join('') + '</tr></thead><tbody>' +
+    RP.students.map(s => '<tr><td><b>' + esc(s) + '</b></td>' + rpEntryCells(b, s) + '</tr>').join('') + '</tbody></table><p class="rp-muted">입력 날짜는 위 기간의 마지막 날(' + b + ')입니다. 칸을 벗어나면 바로 저장되고, 지우면 삭제됩니다.</p></div>';
+  else x += '<div class="rp-card"><p class="rp-muted">위 과목 줄에서 수학 등 과목을 누르면 진도·점수 입력 칸이 나옵니다.</p></div>';
+  const rows = RP.students.map(s => [s, rpStats(inR.filter(r => r.s === s))]);
+  if (view !== 'card') x += '<div class="rp-card"><h2>한 줄 진도표</h2><div class="rp-line">' + rows.map(([s, st]) => '<div>' + rpOneLine(s, st, a, b, view, true) + ' ' + rpBadges(st, view) + '</div>').join('') + '</div></div>';
+  x += '<div class="rp-card"><h2>' + (view === 'card' ? '성적표' : '성적 표') + '</h2><table><thead><tr><th>학생</th>' + S.rp.picked.map(k => '<th class="n">' + RP_SN[k] + '</th>').join('') + '<th class="n">영어 건수</th><th>총평</th></tr></thead><tbody>' +
+    rows.map(([s, st]) => '<tr><td><b>' + esc(s) + '</b></td>' + S.rp.picked.map(k => '<td class="n">' + rpSc(rpSubAvg(a, b, s, k, st)) + '</td>').join('') + '<td class="n">' + st.n + '</td><td class="rp-sumc">' + esc(rpReview(s, st, a, b)) + '</td></tr>').join('') + '</tbody></table></div>';
+  x += '<p class="rp-muted">학습 기록은 점수가 있는 것만 반영합니다. 과목은 자료가 든 폴더(B 영어 · C 수학 · D 국어)로 나눕니다.</p>';
+  out.innerHTML = x;
+}
+
+// ---- 캡처·카톡 보내기 ----
+let rpLib = null;
+function rpLoadLib() {
+  if (window.htmlToImage) return Promise.resolve();
+  if (rpLib) return rpLib;
+  rpLib = new Promise((ok, no) => { const s = h('script'); s.src = 'https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/dist/html-to-image.js'; s.onload = ok; s.onerror = () => { rpLib = null; no(new Error('이미지 도구를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.')); }; document.head.append(s); });
+  return rpLib;
+}
+async function rpShot(who, a, b) {
+  await rpLoadLib();
+  const box = h('div', 'rp'); box.style.cssText = 'position:fixed;left:-10000px;top:0;width:760px;box-sizing:border-box;border-radius:0';
+  box.innerHTML = rpStudentHtml(who, a, b); document.body.append(box);
+  try {
+    const opt = { pixelRatio: 2, backgroundColor: '#fbf6ee', width: 760, height: box.scrollHeight, style: { position: 'static', left: '0', top: '0', margin: '0' } };
+    let blob; try { blob = await htmlToImage.toBlob(box, opt); } catch (_) { blob = await htmlToImage.toBlob(box, { ...opt, skipFonts: true }); }
+    if (!blob) throw new Error('이미지를 만들지 못했습니다.');
+    return blob;
+  } finally { box.remove(); }
+}
+const rpFile = (who, a, b) => (who + '_' + RP_KIND[S.rp.view] + '리포트_' + a.slice(5) + '~' + b.slice(5) + '.png').replace(/[\\/:*?"<>|]/g, '');
+function rpDownload(blob, name) { const l = h('a'); l.href = URL.createObjectURL(blob); l.download = name; document.body.append(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(l.href), 4000); }
+async function rpSend(who, a, b) {
+  toast('이미지 만드는 중...');
+  const blob = await rpShot(who, a, b), name = rpFile(who, a, b); toast('');
+  const file = new File([blob], name, { type: 'image/png' });
+  // 휴대폰·태블릿: 공유 창 → 카카오톡 → 나와의 채팅
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  // PC: 이미지 복사 + 파일 저장 → PC 카톡 '나와의 채팅'에서 Ctrl+V
+  let copied = false;
+  try { if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); copied = true; } } catch (_) {}
+  rpDownload(blob, name);
+  alert(copied ? '이미지를 복사하고 파일로도 저장했습니다.\nPC 카카오톡 "나와의 채팅"을 열고 Ctrl+V 로 붙여넣으면 보내집니다.' : '이미지를 파일로 저장했습니다.\nPC 카카오톡 "나와의 채팅"에 저장된 파일을 끌어다 놓으면 보내집니다.');
+}
+async function rpSaveAll(a, b) {
+  const list = RP.students.filter(s => RP.recs.some(r => r.s === s && r.d >= a && r.d <= b) || rpSrecs(a, b, s, 'math').length || rpSrecs(a, b, s, 'kor').length
+    || Object.values(RP.ent).some(e => e.s === s && e.d >= a && e.d <= b) || S.rp.picked.some(k => rpWsc(rpMon(b), s, k) != null) || rpIsAbs(rpMon(b), s));
+  if (!list.length) return alert('이 기간에 기록이나 입력값이 있는 학생이 없습니다.');
+  if (!confirm(list.length + '명의 ' + RP_KIND[S.rp.view] + ' 리포트 이미지를 저장할까요?\n(기록·입력값이 없는 학생은 빠집니다. 브라우저가 여러 파일 저장을 물으면 "허용"을 눌러 주세요.)')) return;
+  for (let i = 0; i < list.length; i++) { toast('이미지 저장 중... ' + (i + 1) + ' / ' + list.length); rpDownload(await rpShot(list[i], a, b), rpFile(list[i], a, b)); await new Promise(r => setTimeout(r, 400)); }
+  toast(''); alert(list.length + '장을 저장했습니다. PC 카카오톡 "나와의 채팅"에 파일을 끌어다 놓으면 한 번에 보낼 수 있습니다.');
 }
 
 /* ===== 학원 설정 (지점장) ===== */
