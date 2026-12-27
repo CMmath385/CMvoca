@@ -2891,7 +2891,15 @@ async function epPlanTree(r, box) {
   const top = await epPlanSet(r), lines = [], apps = evDescend(top.id), cnt = new Map(), sigs = new Set(); let n = 0;
   const one = async it => { let s = '0'; try { const c = {}; (await evPoolOf(it.id, it.name)).forEach(q => { const k = q.subj + '.' + q.kind + (q.twin ? '쌍' : ''); c[k] = (c[k] || 0) + 1; }); s = Object.entries(c).map(([k, v]) => k + v).join(' ') || '0'; } catch (_) { s = '읽기 오류'; }
     if (s === '0' && !/영상/.test(it.name)) { /* 아직 못 읽는 형식: 자료 이름과 앞부분을 종류마다 한 번만 보여 준다 */
-      try { const src = (await evSources(await evPage(it.id), it.id)).map(x => x.html).join('\n'), v = [...src.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*(?=[\[{`"'])/g)].map(m => [m[1], src.slice(m.index + m[0].length, m.index + m[0].length + 700).replace(/\s+/g, ' ')]).filter(x => /[가-힣]/.test(x[1])).slice(0, 4), sig = v.map(x => x[0]).join(); if (!sigs.has(sig)) { sigs.add(sig); s += '\n   ▷ 길이 ' + src.length + ' ' + v.map(x => x[0] + ' = ' + x[1].slice(0, 420)).join('\n   ▷ '); } else s += ' (' + sig.slice(0, 30) + ')'; } catch (_) {}
+      try {
+        const src = (await evSources(await evPage(it.id), it.id)).map(x => x.html).join('\n').replace(/[A-Za-z0-9+\/=]{160,}/g, '〈그림〉').replace(/<svg[\s\S]*?<\/svg>/g, '〈svg〉').replace(/\s+/g, ' ');
+        const v = [...src.matchAll(/(?:const|let|var)\s+([\w$]+)\s*=\s*(?=[\[{`"'])/g)].map(m => [m[1], m.index + m[0].length]).slice(0, 14), sig = v.map(x => x[0]).join();
+        if (!sigs.has(sig)) {
+          sigs.add(sig); s += '\n   ▷ 길이 ' + src.length + ' · ' + sig;
+          v.filter((x, i) => /^(D|DATA|Q|ITEMS|SHEETS|SETS|UNITS|IMG|IMGS|IM|V|CONCEPT|OX|PS)$/.test(x[0])).forEach(([k, a], i) => { const e = Math.min(src.length, (v.find(y => y[1] > a) || [0, src.length])[1]); s += '\n   ▷ ' + k + '(' + (e - a) + ') ' + src.slice(a, a + 900) + ' ‥‥ ' + src.slice(a + ((e - a) >> 1), a + ((e - a) >> 1) + 700); });
+          s += '\n   ▷ 채점: ' + [...src.matchAll(/.{110}(?:\.ans|\.a|\.ok)\b(?!\w).{90}/g)].slice(0, 5).map(m => m[0]).join(' ‖ ') + '\n   ▷ 그림: ' + [...src.matchAll(/.{90}<img.{110}/g)].slice(0, 4).map(m => m[0]).join(' ‖ ');
+        } else s += ' (같은 형식)';
+      } catch (_) {}
     }
     cnt.set(it.id, s); toast('문제 세는 중... ' + (++n) + ' / ' + apps.length); };
   for (let i = 0; i < apps.length; i += 6) await Promise.all(apps.slice(i, i + 6).map(one)); toast('');
