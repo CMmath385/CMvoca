@@ -1977,7 +1977,8 @@ function evQf(qf) {
 function evBuild(id, name, html) {
   const out = [], twin = /쌍둥이/.test(name || '');
   /* 영어 단어 앱 */
-  const V = evJson(html, 'DATA');
+  let V = evJson(html, 'DATA'), lit = false;
+  if (!V) { const L = evLit(html, 'DATA'); if (L && !Array.isArray(L) && Array.isArray(L.words)) { V = L; lit = true; } } // 따옴표 없는 형식으로 저장된 단어 앱. 과별 5회분에서만 쓴다(x)
   if (V && Array.isArray(V.words)) {
     V.words.forEach((w, i) => {
       const others = evShuffle(V.words.filter((x, j) => j !== i && x.ko && x.ko !== w.ko)).slice(0, 2).map(x => x.ko);
@@ -1996,6 +1997,7 @@ function evBuild(id, name, html) {
       const W = VW.slice(a, a + 5), r = (a / 5 * 2 + 1) % 5, bs = VW.filter((x, k) => (k < a || k >= a + 5) && !W.some(y => evClash(y.ko, x.ko) || y.ko === x.ko)), bad = bs[(a / 5 * 7 + 3) % bs.length]; if (!bad) continue; // 틀린 뜻은 문제마다 다른 단어에서
       out.push({ key: id + '#v' + a, itemId: id, subj: 'en', kind: 'w5', x: true, sch: 'er', near: W.map(w => id + '#w' + w.i).concat(W.map(w => id + '#f' + w.i)), title: '단어와 우리말 뜻이 알맞게 짝지어지지 않은 것은?', exp: W[r].en + ': ' + W[r].ko, parts: [{ q: '', opts: W.map((w, k) => w.en + ' — ' + (k === r ? bad.ko : w.ko)), ans: r }] });
     }
+    if (lit) out.forEach(q => { q.x = true; });
     return out;
   }
   /* 내신대비 앱(DATA=[{kind,passage,stem,choices,a}]): 주제·어법·어휘 문항만. 과별 5회분에서만 쓴다(x) */
@@ -2033,8 +2035,12 @@ function evBuild(id, name, html) {
     });
     if (out.length) return out;
   }
-  const SH = evJson(html, 'SHEETS');
-  if (!Array.isArray(SH)) { const L = evLit(html, 'SHEETS'); if (Array.isArray(L)) evTopic(id, L, out); return out; }
+  let SH = evJson(html, 'SHEETS');
+  if (!Array.isArray(SH)) {
+    SH = evLit(html, 'SHEETS'); if (!Array.isArray(SH)) return out;
+    if (!SH.some(s => ((s && s.sentences) || []).some(x => x && (x.gs || x.vf || x.eb)))) { evTopic(id, SH, out); return out; }
+    lit = true;
+  }
   evTopic(id, SH, out); evErr(id, SH, out);
   SH.forEach((sh, si) => {
     /* 영어 분석지의 T/F 워크북 */
@@ -2079,6 +2085,7 @@ function evBuild(id, name, html) {
       out.push({ key: id + '#m' + si + '.' + sj + '.' + k, itemId: id, subj: 'ma', kind: 'mc', twin, title: (p.no ? p.no + '. ' : '') + (p.q || ''), tag: p.tag || '', box: p.box || null, fig: p.fig && p.fig.src ? p.fig.src : '', extra: p.extra || null, exp: Array.isArray(p.sol) ? p.sol.join('\n') : '', parts });
     }));
   });
+  if (lit) out.forEach(q => { q.x = true; });
   return out;
 }
 /* 주제 찾기: 분석지의 요지(summary) · 문단별 흐름 요약(flow)으로 만든다. 주제문 고르기는 답이 둘로 보일 수 있어 내지 않는다 */
@@ -2903,7 +2910,12 @@ async function epPrepare() {
       /* 지문형 어법은 마지막 문장의 자리로 회차를 정해, 뒤 본문이 앞 회차에 나오지 않게 한다 */
       qs.forEach(q => pool.push({ q, p: Math.floor((own(q) ? atK[q.kind] : at).get(q.near ? epGroup({ key: q.near[4] }) : epGroup(q)) * EP_R) }));
     }
-    if (EA.subj === 'en') { epSpace(pool.map(x => x.q)); epPlace(pool); }
+    if (EA.subj === 'en') {
+      /* 단어 앱이나 문법 앱이 두 개 있는 과: 똑같은 문제는 한 번만 */
+      const seen = new Set(), dupQ = x => { const p = x.q.parts[0], k = x.q.kind + '|' + (p.q || (x.q.psg ? x.q.psg.paras.join(' ') + x.q.title : p.opts.join('/'))).replace(/\[[^\]]*\]/g, '[]') + '|' + p.opts[p.ans]; if (seen.has(k)) return true; seen.add(k); return false; };
+      for (let i = 0; i < pool.length; i++) if (dupQ(pool[i])) pool.splice(i--, 1);
+      epSpace(pool.map(x => x.q)); epPlace(pool);
+    }
     if (EA.subj !== 'en') { const gs = [...new Set(pool.map(x => epGroup(x.q)))], at = new Map(gs.map((g, i) => [g, i])); pool.forEach(x => { x.p = Math.floor(at.get(epGroup(x.q)) / gs.length * EP_R); }); }
     if (!pool.length) { bad.push(epBook(L) + ' ' + L.name + ': 낼 문제가 없어 뺌'); continue; }
     for (let r = 0; r < EP_R; r++) { const f = c => pool.filter(x => c(x.p)).map(x => x.q); const R = EA.subj === 'en' ? epPickEn(f(p => p === r), f(p => p < r), used, EP.n) : { qs: epPick(f(p => p === r), f(p => p < r), used, EP.n), lack: 0 }; rows.push({ L, sch, g: epGradeOf(L), w: r + 1, qs: R.qs, lack: R.lack, total: pool.length }); }
