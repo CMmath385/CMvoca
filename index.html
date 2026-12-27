@@ -1940,17 +1940,19 @@ async function evSources(html, itemId) {
   return [{ id: itemId, name: '', html }];
 }
 /* 분석지처럼 따옴표 없는 이름·작은따옴표·주석이 섞인 자료를 읽는다. 코드를 실행하지 않고 글자만 해석하며, 모르는 모양이면 null */
-function evLit(src, name) {
+function evLit(src, name, soft) {
   const m = new RegExp('(?:const|var|let)\\s+' + name + '\\s*=\\s*').exec(src); if (!m) return null;
   let i = m.index + m[0].length; const bad = () => { throw 0; };
   const ws = () => { for (;;) { while (/\s/.test(src[i] || '')) i++; if (src.startsWith('/*', i)) { const e = src.indexOf('*/', i + 2); if (e < 0) bad(); i = e + 2; } else if (src.startsWith('//', i)) { while (i < src.length && src[i] !== '\n') i++; } else return; } };
-  const str = () => { const q = src[i++]; let o = ''; for (;;) { const c = src[i++]; if (c === undefined || (q === '`' && c === '$' && src[i] === '{')) bad(); if (c === q) return o; if (c !== '\\') { o += c; continue; } const e = src[i++]; if (e === 'u') { o += String.fromCharCode(parseInt(src.substr(i, 4), 16)); i += 4; } else o += ({ n: '\n', t: '\t', r: '' })[e] ?? (e === '\n' ? '' : e); } };
+  const skip = end => { let d = 0; for (; i < src.length; i++) { const c = src[i]; if (!d && end.includes(c)) return; if (c === '"' || c === "'" || c === '`') { for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++; } else if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--; } bad(); };
+  const str = () => { const q = src[i++]; let o = ''; for (;;) { const c = src[i++]; if (soft && q === '`' && c === '$' && src[i] === '{') { const a = i++; skip('}'); i++; const m = /^\{\s*(fr|sq)\(([^(){}]*)\)\s*\}$/.exec(src.slice(a, i)), g = m && m[2].split(',').map(x => x.trim().replace(/^['"]|['"]$/g, '')); o += m && m[1] === 'fr' && g.length === 2 ? '$\\dfrac{' + g[0] + '}{' + g[1] + '}$' : m && m[1] === 'sq' && g.length === 1 ? '$\\sqrt{' + g[0] + '}$' : '〈?〉'; continue; } if (c === undefined || (q === '`' && c === '$' && src[i] === '{')) bad(); if (c === q) return o; if (c !== '\\') { o += c; continue; } const e = src[i++]; if (e === 'u') { o += String.fromCharCode(parseInt(src.substr(i, 4), 16)); i += 4; } else o += ({ n: '\n', t: '\t', r: '' })[e] ?? (e === '\n' ? '' : e); } };
+  const more = v => { if (!soft) return v; ws(); if (',]}'.includes(src[i])) return v; skip(',]}'); return '〈?〉'; };
   const val = () => {
     ws(); const c = src[i];
     if (c === '"' || c === "'" || c === '`') return str();
-    if (c === '[') { i++; const a = []; for (;;) { ws(); if (src[i] === ']') { i++; return a; } a.push(val()); ws(); if (src[i] === ',') i++; else if (src[i] !== ']') bad(); } }
-    if (c === '{') { i++; const o = Object.create(null); for (;;) { ws(); if (src[i] === '}') { i++; return o; } let k; if (/["']/.test(src[i] || '')) k = str(); else { const w = /^[\w$]+/.exec(src.substr(i, 80)); if (!w) bad(); k = w[0]; i += k.length; } ws(); if (src[i++] !== ':') bad(); o[k] = val(); ws(); if (src[i] === ',') i++; else if (src[i] !== '}') bad(); } }
-    const w = /^(true|false|null|-?\d+(?:\.\d+)?)/.exec(src.substr(i, 40)); if (!w) bad(); i += w[0].length; return JSON.parse(w[0]);
+    if (c === '[') { i++; const a = []; for (;;) { ws(); if (src[i] === ']') { i++; return a; } a.push(more(val())); ws(); if (src[i] === ',') i++; else if (src[i] !== ']') bad(); } }
+    if (c === '{') { i++; const o = Object.create(null); for (;;) { ws(); if (src[i] === '}') { i++; return o; } let k; if (/["']/.test(src[i] || '')) k = str(); else { const w = /^[\w$]+/.exec(src.substr(i, 80)); if (!w) bad(); k = w[0]; i += k.length; } ws(); if (src[i++] !== ':') bad(); o[k] = more(val()); ws(); if (src[i] === ',') i++; else if (src[i] !== '}') bad(); } }
+    const w = /^(true|false|null|-?\d+(?:\.\d+)?)/.exec(src.substr(i, 40)); if (!w && soft) { skip(',]}'); return '〈?〉'; } if (!w) bad(); i += w[0].length; return JSON.parse(w[0]);
   };
   try { return val(); } catch (_) { return null; }
 }
@@ -2155,6 +2157,7 @@ function evMore(id, name, html, subj) {
   const add = (k, o) => {
     const q = { key: id + '#x' + k, itemId: id, subj, kind: 'it', x: true, twin, title: '', box: null, fig: '', exp: '', ...o, parts: [{ q: '', opts: o.opts, ans: o.ans }] }; delete q.opts; delete q.ans;
     const op = q.parts[0].opts, a = q.parts[0].ans; if (!Array.isArray(op) || op.length < 2 || op.length > 5 || !op.every(x => typeof x === 'string') || !Number.isInteger(a) || a < 0 || a >= op.length || !q.title) return;
+    if (op.some(x => x.includes('〈?〉')) || q.title.includes('〈?〉')) return;
     if (op.every(x => !x)) { if (!q.fig) return; q.fix = true; } else if (op.some(x => !x) || new Set(op).size < op.length) return;
     if (op.some(x => /[ㄱ-ㅎ㉠-㉭ⓐ-ⓩ]/.test(x)) || /^[OX]$|^맞다/.test(op[0])) q.fix = true; if (q.fig && !q.figs) q.big = true; out.push(q);
   };
@@ -2178,11 +2181,16 @@ function evMore(id, name, html, subj) {
     if (!q) return; if (q.stem != null) { const t = T(q.stem), f = evFigOf(q.fig), c = (q.ch || []).map(T); if (t && f !== null && !c.some(x => !x) && !q.multi && Array.isArray(q.ans) && q.ans.length === 1) add('i' + i, { title: t, fig: f, opts: c, ans: q.ans[0], exp: T(q.sol) || '' }); return; }
     const f = evDataImg(IM[q.im]), o = Array.isArray(q.o) ? q.o.map(x => T(x)) : []; if (f && o.length && o.every(x => x != null)) add('i' + i, { title: (q.sub ? '그림의 문제에서 ' + q.sub + ' 답을 고르세요.' : IQ), fig: f, opts: o, ans: q.a, sn: SN[q.s] || '', fix: q.k === 'bin' });
   }); }
+  const PR = /const PROBLEMS\s*=/.test(html) ? evLit(html, 'PROBLEMS', true) : null; if (Array.isArray(PR)) PR.forEach((q, i) => {
+    if (!q || !Array.isArray(q.options)) return; const t = T(q.question), c = q.options.map(x => T(x)), f = q.svg ? (/〈\?〉/.test(q.svg) ? null : evFigOf(q.svg)) : ''; if (!t || f === null || [t, ...c].some(x => !x || x.includes('〈?〉'))) return; const e = T(q.explanation) || '';
+    add('p' + i, { title: t, fig: f, opts: c, ans: q.answer, exp: e.includes('〈?〉') ? '' : e });
+  });
+  const DM = subj === 'ma' || subj === '' ? J('D') : null; if (DM && Array.isArray(DM.items)) DM.items.forEach((q, i) => { const f = q && q.img && !q.inp ? evDataImg(q.img) : ''; if (f && Number.isInteger(q.a) && q.n >= 2 && q.n <= 5) add('g' + i, { title: IQ, fig: f, opts: Array(q.n).fill(''), ans: q.a }); });
   /* 고1 수학 DATA.units · 국어 문제풀이 DATA.items(그림·지문은 IMG) */
   const D = J('DATA'); if (D && Array.isArray(D.units)) D.units.forEach((u, a) => (u.probs || []).forEach((p, b) => (p.qs || []).forEach((q, c) => { const f = evDataImg(p.img), o = (q.opts || []).map(x => x === '' ? '' : q.kind === 'tex' ? '$' + x + '$' : T(x)); if (f && o.every(x => x != null)) add('u' + a + '.' + b + '.' + c, { grp: id + '#u' + a + '.' + b, title: q.label ? '그림의 문제에서 ' + q.label + '의 답을 고르세요.' : IQ, fig: f, opts: o, ans: q.ans, sn: (u.sec || '') + ' / ' + (u.name || '') }); })));
   if (D && Array.isArray(D.items)) { const IM = J('IMG') || {}; D.items.forEach((q, i) => {
-    if (!q || q.hint) return; const ps = (q.pass || []).map(k => evDataImg(IM[k])), f = q.img ? evDataImg(IM[q.img]) : '', t = q.img ? '그림의 ' + (q.no ? q.no + '번 ' : '') + '문제를 읽고 알맞은 답을 고르세요.' : T(q.q); if (ps.some(x => !x) || (q.img && !f) || !t) return;
-    const o = q.num ? q.o.map(() => '') : (q.o || []).map(T); if (o.some(x => x == null)) return; add('d' + i, { title: t, fig: f, ...(ps.length ? { figs: ps, big: true } : {}), opts: o, ans: q.a });
+    if (!q) return; const hint = q.hint ? T(q.hint) : ''; if (hint === null) return; const ps = (q.pass || []).map(k => evDataImg(IM[k])), f = q.img ? evDataImg(IM[q.img]) : '', t = q.img ? '그림의 ' + (q.no ? q.no + '번 ' : '') + '문제를 읽고 알맞은 답을 고르세요.' : T(q.q); if (ps.some(x => !x) || (q.img && !f) || !t || (hint && /윗글|이 글|위 글|다음 글/.test(hint + t) && !ps.length && !f)) return;
+    const o = q.num ? q.o.map(() => '') : (q.o || []).map(T); if (o.some(x => x == null)) return; add('d' + i, { ...(q.ox ? { kind: 'ox', fix: true } : {}), title: (hint ? hint + '\n' : '') + t, fig: f, ...(ps.length ? { figs: ps, big: true } : {}), opts: o, ans: q.a });
   }); }
   /* SHEETS: 중2 수학(img·ans 0부터) · 통합과학 문제풀이(crop·choices·ans 1부터) */
   const SH = J('SHEETS'); if (Array.isArray(SH)) SH.forEach((s, a) => (s.sections || []).forEach((c, b) => (c.items || []).forEach((q, i) => {
@@ -2205,7 +2213,7 @@ function evMore(id, name, html, subj) {
   }
   (J('OX') || []).forEach((x, i) => { if (Array.isArray(x)) ox('o' + i, x[0], x[1], x[2]); }); (J('CK') || []).forEach((x, i) => { if (x) ox('c' + i, x.q || x.t, x.a, x.exp); });
   /* 국어 어휘 학습 UNITS.words: 뜻 d · 빈칸 b */
-  const U = J('UNITS') || evLit(html, 'UNITS'); if (Array.isArray(U)) U.forEach((u, a) => { const W = (u && Array.isArray(u.words) ? u.words : []).filter(w => w.w && w.d); list('y' + a + '.', W.map(w => [w.w, w.d])); W.forEach((w, i) => { if (w.b && /\(\s*\)/.test(w.b)) blank('z' + a + '.' + i, w.b, w.w, evShuffle(W.filter(x => x !== w && !evClash(x.w + ' ' + x.d, w.w + ' ' + w.d))).slice(0, 4).map(x => x.w)); }); });
+  const U = J('UNITS') || evLit(html, 'UNITS'); if (Array.isArray(U)) U.forEach((u, a) => { const W = (u && Array.isArray(u.words) ? u.words : []).filter(w => w.w && w.d); list('y' + a + '.', W.map(w => [w.w, w.d])); W.forEach((w, i) => { if (w.b && /\(\s*\)/.test(w.b)) blank('z' + a + '.' + i, w.b, w.w, evShuffle(W.filter(x => x !== w && !evClash(x.w + ' ' + x.d, w.w + ' ' + w.d))).slice(0, 4).map(x => x.w)); }); if (u && u.title) out.forEach(q => { if (q.sn == null && (q.key.startsWith(id + '#xy' + a + '.') || q.key.startsWith(id + '#xz' + a + '.'))) q.sn = String(u.title); }); });
   return out;
 }
 /* 계획표에서 앱 하나 읽기: 원래 읽던 문제 + 새 형식. 소단원 이름(sn)을 붙인다 */
@@ -2944,29 +2952,35 @@ function epPickEn(now, past, used, n) {
 }
 /* ----- 계획표: 학교·학년·과목마다 쓸 교재 폴더(p)를 정해 두고 한 줄씩 만든다 (본원만) -----
    u: 단원으로 볼 폴더의 깊이(교재 폴더 바로 아래 = 1). 없으면 학습앱이 들어 있는 폴더. n: [처음, 끝] 단원 번호(1학기 범위) */
-const EP_PLAN = [
-  { s: 'jg', g: 2, j: 'en', f: 'B', p: ['CM내신', '고등부', '영어1', 'YBM박'] },
-  { s: 'on', g: 2, j: 'en', f: 'B', p: ['CM내신', '고등부', '영어1', '능률오'] },
-  { s: 'er', g: 1, j: 'ma', f: 'C', p: ['CM중등', '중1'] },
-  { s: 'er', g: 2, j: 'ma', f: 'C', p: ['CM중등', '중1', '2학기', '교과서문제', '1학기'] },
-  { s: 'er', g: 3, j: 'ma', f: 'C', p: ['CM중등', '중3'] },
-  { s: 'jg', g: 1, j: 'ma', f: 'C', p: ['CM고등', '고1', '공통수학1미래엔 교과서 문제풀이'], m: [['CM고등', '고1', '공통수학1교과서 변형문제']] },
-  { s: 'on', g: 1, j: 'ma', f: 'C', p: ['CM고등', '고1', '공통수학1 비상 교과서 문제풀이'], m: [['CM고등', '고1', '공통수학1교과서 변형문제']] },
-  { s: 'jg', g: 2, j: 'ma', f: 'C', p: ['CM고등', '미래엔 대수'] },
-  { s: 'er', g: 1, j: 'ko', f: 'gmwosodc8', p: ['중1(미래엔 민)'] },
-  { s: 'er', g: 2, j: 'ko', f: 'gmwosodc8', p: ['중2(비상 박)'] },
-  { s: 'er', g: 3, j: 'ko', f: 'gmwosodc8', p: ['중3'] },
-  { s: 'jg', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1미래엔'] },
-  { s: 'on', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1해냄'] },
-  { s: 'jg', g: 1, j: 'hi', f: 'E', p: ['고등', '미래엔 한국사1'], u: 1 },
-  { s: 'on', g: 1, j: 'hi', f: 'E', p: ['고등', '해냄 한국사1'], u: 1 },
-  { s: 'er', g: 1, j: 'sci', f: 'gmwospdji', p: ['중1'] },
-  { s: 'er', g: 2, j: 'sci', f: 'gmwospdji', p: ['중2'] },
-  { s: 'jg', g: 1, j: 'sci', f: 'gmwospdji', p: ['미래엔통과1'], u: 1 },
-  { s: 'on', g: 1, j: 'sci', f: 'gmwospdji', p: ['비상통과1'], u: 1 },
-  { s: 'jg', g: 1, j: 'so', f: 'E', p: ['고등', '미래엔 통사1'], u: 1 },
-  { s: 'on', g: 1, j: 'so', f: 'E', p: ['고등', '미래엔 통사1'], u: 1 }
-];
+const EP_PLAN = (() => {
+  const T1 = /중단원 수준별|서술형|대단원|익힘/, HI = { mr: ['CM고등', '고1', '공통수학1미래엔 교과서 문제풀이'], bs: ['CM고등', '고1', '공통수학1 비상 교과서 문제풀이'] };
+  const M1 = [['소인수분해', /1-1\.소인수|01강 소인수|^수활북\/.*Ⅰ/, /(쪽지시험|소단원).*· 소인수분해$/], ['최대공약수와 최소공배수', /1-2\.최대|02강 최대|^수활북\/.*Ⅰ/, /(쪽지시험|소단원).*최대공약수/], ['정수와 유리수', /2-1\.정수|03강 정수|^수활북\/.*Ⅰ/, /(쪽지시험|소단원).*· 정수와 유리수$/], ['정수와 유리수의 덧셈과 뺄셈', /2-2\.정수|04강 정수|^수활북\/.*Ⅰ/, /(쪽지시험|소단원).*덧셈과 뺄셈/], ['정수와 유리수의 곱셈과 나눗셈', /2-3\.정수|05강 정수|^수활북\/.*Ⅰ/, /(쪽지시험|소단원).*곱셈과 나눗셈/],
+    ['Ⅰ단원 평가 · 수와 연산', /03 1\.중단원|07 2\.중단원|^수활북\/.*Ⅰ|교과서 Ⅰ\..*2\/2/, T1], ['문자의 사용', /08 1\.문자|06강 문자|학교 단원평가 문제\/문자/, /01 문자의 사용/], ['일차식과 그 계산', /09 2\.일차식|07강 일차식|학교 단원평가 문제\/문자|^수활북\/.*Ⅱ/, /02 일차식|(쪽지시험|소단원).*문자의 사용과 식/], ['방정식과 그 해', /3-1\.방정식|09강 등식|학교 단원평가 문제\/문자/, /01 방정식/], ['일차방정식의 풀이와 활용', /3-2\.일차|10강 일차|^수활북\/.*Ⅱ/, /(쪽지시험|소단원).*일차방정식/],
+    ['Ⅱ단원 평가 · 문자와 식', /10 1\.중단원|13 2\.중단원|08강 문자|^수활북\/.*Ⅱ|교과서 Ⅱ\..*2\/2/, T1], ['좌표와 그래프', /14 1\.좌표|11강 좌표|^수활북\/.*Ⅲ/, /(쪽지시험|소단원).*좌표와/], ['정비례', /2-1\.정비례|12강 정비례|학교 단원평가 문제\/좌표/, /01 정비례/], ['반비례', /2-2\.반비례|13강 반비례|^수활북\/.*Ⅲ/, /(쪽지시험|소단원).*정비례와 반비례/], ['Ⅲ단원 평가 · 좌표평면과 그래프', /17 2\.중단원|18 3\.대단원|^수활북\/.*Ⅲ/, T1]];
+  const a1 = /교과서문제\/1단원|쌍둥이 Ⅰ\./, a2 = /교과서문제\/2단원|쌍둥이 Ⅱ\./, a3 = /교과서문제\/3단원|쌍둥이 Ⅲ\./;
+  const M2 = [['1.1 유리수와 순환소수', a1, /P\.(15|21|23)~/], ['1.2 단항식의 계산', a1, /P\.(29|34)~/], ['1.3 다항식의 계산', a1, /P\.(39|41|45)~/], ['2.1 일차부등식', a2, /P\.(56|61|66)~/], ['2.2 연립일차방정식', /교과서문제\/2|쌍둥이 Ⅱ\./, /P\.(74|79)~|^2\. 중단원|Ⅱ-2/], ['3.1 일차함수와 그래프', a3, /P\.(99|101|105)~/], ['3.2 일차함수의 성질과 활용', a3, /P\.(113|114)/], ['3.3 일차함수와 일차방정식의 관계', a3, /P\.(125|129)~/], ['1학기 단원 평가', /교과서문제\/(1유리수|2일차부등식|3일차함수)/]];
+  const M3 = [['Ⅰ-1 제곱근과 실수', /^Ⅰ-1-/], ['Ⅰ-2 근호를 포함한 식의 계산', /^Ⅰ-2-/], ['Ⅱ-1 다항식의 곱셈과 인수분해', /^Ⅱ-1-/], ['Ⅱ-2 이차방정식', /^Ⅱ-2-/], ['Ⅲ-1 이차함수', /^Ⅲ-1-/], ['Ⅲ-2 이차함수의 그래프', /^Ⅲ-2-/]], q = /문제풀이/;
+  const H1 = [['다항식의 연산', q, /§1\. 다항식/], ['나머지정리와 인수분해', q, /§2\. 나머지/], ['복소수', q, /복소수와 이차방정식 \/ 0[01]/], ['이차방정식', q, /복소수와 이차방정식 \/ 0[23]/], ['이차방정식과 이차함수', q, /§2\. 이차방정식/], ['여러 가지 방정식', q, /§3.*(삼차|연립이차방정식|00_)/], ['여러 가지 부등식', q, /§3.*\/ .*부등식/], ['경우의 수', q, /§1\. 경우의 수/], ['행렬', q, /§1\. 행렬/]];
+  const DS = [['지수', /1\.1 지수$/], ['로그', /1\.2 로그$/], ['지수함수와 로그함수', /2\.1 지수함수|2\.2 로그함수|2\.3 지수|1\.3 지수|1\.4 지수|1\.3·1\.4/], ['Ⅰ단원 평가', /Ⅰ-[12] 중단원|1\.1·1\.2 중단원|Ⅰ 대단원/], ['삼각함수의 뜻', /호도법|Ⅱ-2 삼각함수$|2\.1 삼각함수의 뜻/], ['삼각함수의 그래프', /삼각함수의 그래프|Ⅱ-2 중단원|2\.1·2\.2/], ['사인법칙과 코사인법칙', /사인법칙|삼각형의 넓이|2\.3 삼각|Ⅱ-3·4|2\.3 마무리|Ⅱ 대단원|Ⅱ 삼각함수 마무리/], ['등차수열과 등비수열', /등차|등비|Ⅲ-1 중단원/], ['수열의 합과 수학적 귀납법', /수열의 합|Ⅲ-2 중단원|귀납법|Ⅲ-3 중단원|Ⅲ 대단원/]];
+  const K = l => l.map(([c, n]) => [c.replace(/-0(\d)/, '-($1)') + ' ' + n, new RegExp('^1학기/' + c)]);
+  const SM = o => [['Ⅰ. 과학의 기초', /(^|통과1\/)Ⅰ\./], ...o, ['Ⅲ. 시스템과 상호작용', /(^|통과1\/)Ⅲ\./]];
+  return [
+    { s: 'jg', g: 2, j: 'en', f: 'B', p: ['CM내신', '고등부', '영어1', 'YBM박'] }, { s: 'on', g: 2, j: 'en', f: 'B', p: ['CM내신', '고등부', '영어1', '능률오'] },
+    { s: 'er', g: 1, j: 'ma', f: 'C', p: ['CM중등', '중1'], bk: '비상 중1', U: M1 }, { s: 'er', g: 2, j: 'ma', f: 'C', p: ['CM중등', '중1', '2학기', '교과서문제', '1학기'], bk: '비상 중2', U: M2 }, { s: 'er', g: 3, j: 'ma', f: 'C', p: ['CM중등', '중3'], bk: '비상 중3', U: M3 },
+    { s: 'jg', g: 1, j: 'ma', f: 'C', p: HI.mr, m: [HI.bs], bk: '미래엔 공통수학1', U: H1 }, { s: 'on', g: 1, j: 'ma', f: 'C', p: HI.bs, m: [HI.mr], bk: '비상 공통수학1', U: H1 }, { s: 'jg', g: 2, j: 'ma', f: 'C', p: ['CM고등', '미래엔 대수'], bk: '미래엔 대수', U: DS },
+    { s: 'er', g: 1, j: 'ko', f: 'gmwosodc8', p: ['중1(미래엔 민)'], bk: '미래엔(민)', U: K([['1-01', '운율과 비유'], ['3-01', '단어의 갈래'], ['3-02', '자료를 활용하여 글 쓰기'], ['4-01', '문학과 성장'], ['4-02', '생활 속의 다양한 매체']]) },
+    { s: 'er', g: 2, j: 'ko', f: 'gmwosodc8', p: ['중2(비상 박)'], bk: '비상(박)', U: K([['1-01', '읽기 과정의 점검과 조정'], ['1-02', '문학 속 말하는 이나 보는 이'], ['2-01', '피동 표현과 인용 표현'], ['2-02', '매체 자료의 재현 방식'], ['3-01', '설명 방법과 논증 방법'], ['3-02', '설명하는 글 쓰기'], ['4-01', '듣기·말하기 과정의 점검과 조정'], ['4-02', '효과적으로 발표하기']]) },
+    { s: 'er', g: 3, j: 'ko', f: 'gmwosodc8', p: ['중3'] },
+    { s: 'jg', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1미래엔'], bk: '미래엔', U: [['1-(1) 서정 갈래', /^1-1|어휘 학습\/1단원/, /서정/], ['1-(2) 서사 갈래', /^1-2|어휘 학습\/1단원/, /서사/], ['1-(3) 극 갈래', /^1-3|어휘 학습\/1단원/, /극/], ['1-(4) 교술 갈래', /^1-4|어휘 학습\/1단원/, /교술/], ['2단원 따뜻한 말과 글', /^2-1|어휘 학습\/2단원/], ['3단원 올바른 언어생활 (어휘)', /어휘 학습\/3단원/], ['4단원 민주 시민의 대화 (어휘)', /어휘 학습\/4단원/], ['5단원 세상과 나를 분석하라 (어휘)', /어휘 학습\/5단원/]] },
+    { s: 'on', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1해냄'], bk: '해냄', U: [['1단원 만남과 설렘', /^1-\(|어휘 학습\/1단원/], ['2단원 문학으로 만나는 다양한 삶', /^2-\(|어휘 학습\/2단원/], ['3단원 더 나은 세상을 위하여', /^3-\(|어휘 학습\/3단원/], ['4단원 슬기로운 언어생활', /^4-\(|어휘 학습\/4단원/], ['5단원 매체로 세상과 소통하기', /^5-\(|어휘 학습\/5단원/]] },
+    { s: 'jg', g: 1, j: 'hi', f: 'E', p: ['고등', '미래엔 한국사1'], u: 1, bk: '미래엔' }, { s: 'on', g: 1, j: 'hi', f: 'E', p: ['고등', '해냄 한국사1'], u: 1, bk: '해냄' },
+    { s: 'er', g: 1, j: 'sci', f: 'gmwospdji', p: ['중1'], bk: '중1', U: [['1~6강 과학과 인류 · 생물의 구성과 다양성', /1학기\/0[1-6]강/], ['7~9강 열', /1학기\/0[7-9]강/], ['10~12강 물질의 상태 변화', /1학기\/1[0-2]강/]] },
+    { s: 'er', g: 2, j: 'sci', f: 'gmwospdji', p: ['중2'], bk: '중2', U: [['1~4강 물질의 특성', /1학기\/0[1-4]강/], ['5~8강 지권의 변화', /1학기\/0[5-8]강/], ['9~11강 빛과 파동', /1학기\/(09|10|11)강/], ['12~14강 물질의 구성', /1학기\/1[2-4]강/]] },
+    { s: 'jg', g: 1, j: 'sci', f: 'gmwospdji', p: ['미래엔통과1'], m: [['비상통과1']], bk: '미래엔', U: SM([['Ⅱ-1 원소의 생성과 화학 결합', /^Ⅱ[^\/]*\/1-|통과1\/Ⅱ[^\/]*\/(1-|2-[12])/], ['Ⅱ-2 물질의 구성과 전기적 성질', /^Ⅱ[^\/]*\/2-|통과1\/Ⅱ[^\/]*\/2-[34]/]]) },
+    { s: 'on', g: 1, j: 'sci', f: 'gmwospdji', p: ['비상통과1'], m: [['미래엔통과1']], bk: '비상', U: SM([['Ⅱ-1 우주의 시작과 원소의 생성', /(^|통과1\/)Ⅱ[^\/]*\/1-[12]/], ['Ⅱ-2 화학 결합과 물질의 규칙성', /^Ⅱ[^\/]*\/2-|통과1\/Ⅱ[^\/]*\/(1-[34]|2-)/]]) },
+    { s: 'jg', g: 1, j: 'so', f: 'E', p: ['고등', '미래엔 통사1'], u: 1, bk: '미래엔' }, { s: 'on', g: 1, j: 'so', f: 'E', p: ['고등', '미래엔 통사1'], u: 1, bk: '미래엔' }
+  ];
+})();
 const epPlanNm = r => EP_SCH[r.s].hs + ' ' + r.g + '학년 ' + epSjN(r.j, r.s) + ' · ' + r.p[r.p.length - 1];
 /* 교재 폴더를 찾아 화면의 과목·학년·학교를 그 줄에 맞춘다. 못 찾으면 어느 폴더에서 막혔는지 알려 준다 */
 async function epPlanSet(r) {
@@ -3005,12 +3019,12 @@ const epPlanFind = (f, p) => { const nz = x => String(x).replace(/\s/g, '').toLo
 /* 단원마다 낼 문제 모으기. r.U: [단원 이름, 학습앱 경로 찾기, 앱 안의 소단원 찾기] / 없으면 폴더가 단원 */
 async function epPlanUnitPools(r, top) {
   const all = [], walk = (pid, path) => evKids(pid).slice().sort(epByOrder).forEach(i => i.type === 'folder' ? walk(i.id, path + i.name + '/') : i.htmlPage && all.push({ it: i, path: path + i.name }));
-  walk(top.id, ''); for (const m of r.m || []) { const f = epPlanFind(r.f, m); if (f) walk(f.id, f.name + '/'); }
+  walk(top.id, ''); for (const m of r.m || []) { const f = epPlanFind(r.f, m); if (f) { const n0 = all.length; walk(f.id, f.name + '/'); all.slice(n0).forEach(a => { a.tw = true; }); } }
   const list = all.filter(a => !/영상/.test(a.it.name)), memo = new Map(), read = async a => { if (!memo.has(a.it.id)) { let l = []; try { l = await evPlanPool(a.it, r.j); } catch (_) {} memo.set(a.it.id, l); toast('문제 읽는 중... ' + memo.size + ' · ' + a.it.name); } return memo.get(a.it.id); };
   const units = r.U ? r.U.map(([nm, a, s]) => ({ L: { id: top.id + '~' + nm.replace(/[\/|~.]/g, ' '), name: nm, parentId: top.id, bk: r.bk }, apps: list.filter(x => a.test(x.path)), s })) : epPlanUnits(r, top).map(f => { const ids = new Set(evDescend(f.id).map(i => i.id)); return { L: { id: f.id, name: f.name, parentId: f.parentId, bk: r.bk }, apps: list.filter(x => ids.has(x.it.id)) }; });
   const out = []; for (const u of units) {
     const pool = [], seen = new Set();
-    for (const a of u.apps) (await read(a)).forEach(q => { if (u.s && q.sn && !u.s.test(q.sn)) return; const p = q.parts[0], k = q.title + '|' + (q.fig || '') + '|' + ((q.box || {}).items || []).join() + '|' + p.q + '|' + p.opts[p.ans]; if (seen.has(k)) return; seen.add(k); pool.push(q); });
+    for (const a of u.apps) (await read(a)).forEach(q => { if (u.s && q.sn && !u.s.test(q.sn)) return; const p = q.parts[0], k = q.title + '|' + (q.fig || '') + '|' + ((q.box || {}).items || []).join() + '|' + p.q + '|' + p.opts[p.ans]; if (seen.has(k)) return; seen.add(k); pool.push(a.tw ? { ...q, twin: true } : q); });
     out.push({ L: u.L, pool, apps: u.apps.map(a => a.it) });
   } toast(''); return out;
 }
