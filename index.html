@@ -2209,7 +2209,9 @@ function evMore(id, name, html, subj) {
     if (Array.isArray(C.M)) list('m', C.M.map(x => [x.t, x.m])); (Array.isArray(C.K) ? C.K : []).forEach((x, i) => ox('k' + i, x.q, x.a, x.exp)); (Array.isArray(C.blank) ? C.blank : []).forEach((x, i) => { if (Array.isArray(x)) blank('b' + i, x[0], x[1], x[2]); });
     if (Array.isArray(C.vocab)) list('v', C.vocab.map(x => [x[0], x[1]])); (Array.isArray(C.vcheck) ? C.vcheck : []).forEach((x, i) => { if (Array.isArray(x) && /_{2,}|\(\s*\)/.test(x[0])) blank('w' + i, x[0], x[1], x[2]); });
     (Array.isArray(C.blanks) ? C.blanks : []).forEach((x, i) => { if (x && Array.isArray(x.opts) && x.opts.includes(x.ans)) blank('n' + i, (x.pre || '') + '____' + (x.post || ''), x.ans, x.opts.filter(o => o !== x.ans)); });
-    if (Array.isArray(C.items)) { const CT = new Map(); C.items.forEach(x => { if (x && x.ct && x.cb) CT.set(x.ct, x.cb); }); list('c', [...CT]); }
+    if (Array.isArray(C.items)) { const CT = new Map(); C.items.forEach(x => { if (x && x.ct && x.cb) CT.set(x.ct, x.cb); }); /* 소제목 ct는 낱말이 아니라 제목이므로, 설명 → 제목 한쪽만 묻고 제목·설명의 낱말이 겹치는 보기는 넣지 않는다(답이 둘로 보이지 않게) */
+      const L = [...CT].map(([a, b]) => [T(a), T(b)]).filter(([a, b]) => a && b && a.length <= 14 && b.length > 8 && !/적용|읽기|정리|종합|방법|순서|비교|계산|활용|확인|이해|예$|예시|까닭|이유|문제/.test(a));
+      L.forEach(([a, b], i) => { const w = evShuffle(L.filter((x, j) => j !== i && !evClash(x[0], a) && !evClash(x[0], b) && !evClash(x[1], a))).slice(0, 4).map(x => x[0]); if (w.length < 3) return; const o = evShuffle([a, ...w]); add('c' + i, { kind: 'tm', title: '다음 설명과 가장 관계 깊은 것은?\n' + b, opts: o, ans: o.indexOf(a) }); }); }
   }
   (J('OX') || []).forEach((x, i) => { if (Array.isArray(x)) ox('o' + i, x[0], x[1], x[2]); }); (J('CK') || []).forEach((x, i) => { if (x) ox('c' + i, x.q || x.t, x.a, x.exp); });
   /* 국어 어휘 학습 UNITS.words: 뜻 d · 빈칸 b */
@@ -2975,7 +2977,7 @@ const EP_PLAN = (() => {
     { s: 'jg', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1미래엔'], bk: '미래엔', U: [['1-(1) 서정 갈래', /^1-1|어휘 학습\/1단원/, /서정/], ['1-(2) 서사 갈래', /^1-2|어휘 학습\/1단원/, /서사/], ['1-(3) 극 갈래', /^1-3|어휘 학습\/1단원/, /극/], ['1-(4) 교술 갈래', /^1-4|어휘 학습\/1단원/, /교술/], ['2단원 따뜻한 말과 글', /^2-1|어휘 학습\/2단원/], ['3단원 올바른 언어생활 (어휘)', /어휘 학습\/3단원/], ['4단원 민주 시민의 대화 (어휘)', /어휘 학습\/4단원/], ['5단원 세상과 나를 분석하라 (어휘)', /어휘 학습\/5단원/]] },
     { s: 'on', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1해냄'], bk: '해냄', U: [['1단원 만남과 설렘', /^1-\(|어휘 학습\/1단원/], ['2단원 문학으로 만나는 다양한 삶', /^2-\(|어휘 학습\/2단원/], ['3단원 더 나은 세상을 위하여', /^3-\(|어휘 학습\/3단원/], ['4단원 슬기로운 언어생활', /^4-\(|어휘 학습\/4단원/], ['5단원 매체로 세상과 소통하기', /^5-\(|어휘 학습\/5단원/]] },
     { s: 'jg', g: 1, j: 'hi', f: 'E', p: ['고등', '미래엔 한국사1'], u: 1, bk: '미래엔' }, { s: 'on', g: 1, j: 'hi', f: 'E', p: ['고등', '해냄 한국사1'], u: 1, bk: '해냄' },
-    { s: 'er', g: 1, j: 'sci', f: 'gmwospdji', p: ['중1'], bk: '중1', U: [['1~6강 과학과 인류 · 생물의 구성과 다양성', /1학기\/0[1-6]강/], ['7~9강 열', /1학기\/0[7-9]강/], ['10~12강 물질의 상태 변화', /1학기\/1[0-2]강/]] },
+    { s: 'er', g: 1, j: 'sci', f: 'gmwospdji', p: ['중1'], bk: '중1', U: [['1~6강 과학과 인류 · 생물의 구성과 다양성', /1학기\/0[1-6]강/], ['7~12강 열 · 물질의 상태 변화', /1학기\/(0[7-9]|1[0-2])강/]] },
     { s: 'er', g: 2, j: 'sci', f: 'gmwospdji', p: ['중2'], bk: '중2', U: [['1~4강 물질의 특성', /1학기\/0[1-4]강/], ['5~8강 지권의 변화', /1학기\/0[5-8]강/], ['9~11강 빛과 파동', /1학기\/(09|10|11)강/], ['12~14강 물질의 구성', /1학기\/1[2-4]강/]] },
     { s: 'jg', g: 1, j: 'sci', f: 'gmwospdji', p: ['미래엔통과1'], m: [['비상통과1']], bk: '미래엔', U: SM([['Ⅱ-1 원소의 생성과 화학 결합', /^Ⅱ[^\/]*\/1-|통과1\/Ⅱ[^\/]*\/(1-|2-[12])/], ['Ⅱ-2 물질의 구성과 전기적 성질', /^Ⅱ[^\/]*\/2-|통과1\/Ⅱ[^\/]*\/2-[34]/]]) },
     { s: 'on', g: 1, j: 'sci', f: 'gmwospdji', p: ['비상통과1'], m: [['미래엔통과1']], bk: '비상', U: SM([['Ⅱ-1 우주의 시작과 원소의 생성', /(^|통과1\/)Ⅱ[^\/]*\/1-[12]/], ['Ⅱ-2 화학 결합과 물질의 규칙성', /^Ⅱ[^\/]*\/2-|통과1\/Ⅱ[^\/]*\/(1-[34]|2-)/]]) },
