@@ -2071,7 +2071,7 @@ function evBuild(id, name, html) {
   return out;
 }
 /* 주제 찾기: 분석지의 요지(summary) · 문단별 흐름 요약(flow)으로 만든다. 주제문 고르기는 답이 둘로 보일 수 있어 내지 않는다 */
-const evFlowT = s => { const x = evTxt(s).replace(/\s*=\s*(주제|요지|주장|결론|제목)[\s\/·]*(주제|요지|주장)?\s*$/, '').replace(/^(도입부?|서론|본론|전개|마무리|결론)\s*(\(\d+\)|[①-⑨]|\d+)?\s*[:：=·\-–]?\s*/, '').replace(/^\d+\s*단계\s*[:：]\s*/, '').replace(/\s*[①-⑨]\s*/, ': ').replace(/^:\s*/, '').trim(); return x.length < 4 || /^[주제요지\/·\s]*$/.test(x) ? '' : x; };
+const evFlowT = s => { const x = evTxt(s).replace(/\s*=\s*(주제|요지|주장|결론|제목)[\s\/·]*(주제|요지|주장)?\s*$/, '').replace(/^(도입부?|서론|본론|전개|마무리|결론)\s*(\(\d+\)|[①-⑨]|\d+)?\s*[:：=·\-–]?\s*/, '').replace(/^[가-힣]{1,4}\s*\d*\s+[–\-]\s+/, '').replace(/^(주제|요지|주장|전환|\d+\s*단계|예시?\s*\d*)\s*[:：–\-]\s*/, '').replace(/\s*[①-⑨]\s*/, ': ').replace(/^:\s*/, '').trim(); return x.length < 4 || /^[주제요지\/·\s]*$/.test(x) || /^(주제|요지|화제|문제|결론)\s*(제시|제기|강조|정리|도입|소개)$|^(상황|질문|사례)\s*\d*\s*(제시|소개)(와\s*질문)?$|^(감사\s*)?(인사|마무리)(말)?$/.test(x) ? '' : x; };
 /* 두 보기가 같은 낱말을 함께 쓰면(재정 목표 / 재정 목표 설정) 답이 둘로 보일 수 있으므로 함께 내지 않는다 */
 const evWords = s => String(s).split(/[^가-힣A-Za-z0-9]+/).map(w => w.length > 2 ? w.replace(/(으로|에서|에게|하기|하는|이란|란|의|을|를|이|가|은|는|과|와|에|로|도)$/, '') : w).filter(w => w.length >= 2);
 const evClash = (a, b) => { const A = evWords(a), B = evWords(b); return A.some(x => B.some(y => x.includes(y) || y.includes(x))); };
@@ -2852,6 +2852,11 @@ function epSpace(qs) {
   const nz = s => String(s).replace(/[^A-Za-z]/g, '').toLowerCase(), ko = new Map(qs.filter(q => q.kind === 'eb' && q.exp && q.ctx).map(q => [nz(q.exp), q.ctx]));
   qs.forEach(q => { if (q.kind !== 'wd' || !q.ctx || !/[가-힣,]{13,}/.test(q.ctx)) return; const p = q.parts[0], k = ko.get(nz(p.q.replace(/_+/, p.opts[p.ans]))); if (k) q.ctx = k; });
 }
+/* 지문 문제의 회차: 지문 속 문장이 문법 앱의 몇 번째 문장인지 대조해서, 그중 가장 뒤 문장이 나오는 회차로 정한다(안 배운 본문이 앞 회차에 나오지 않게) */
+function epPlace(pool) {
+  const nz = s => String(s).replace(/[^A-Za-z0-9]/g, '').toLowerCase(), S1 = pool.filter(x => x.q.kind === 'eb' && x.q.exp).map(x => [nz(x.q.exp), x.p]).filter(x => x[0].length >= 18);
+  pool.forEach(x => { if (!x.q.psg || x.q.near) return; const t = nz(x.q.psg.paras.join(' ')), hit = S1.filter(s => t.includes(s[0])); if (hit.length) x.p = Math.max(...hit.map(s => s[1])); });
+}
 async function epPrepare() {
   if (EA.ttype === 'grade' && !EA.tval) return alert('대상을 선택하세요.');
   if (EA.ttype === 'student' && !evStuIds().length) return alert('학생을 한 명 이상 고르세요.');
@@ -2874,11 +2879,11 @@ async function epPrepare() {
       let qs = []; try { qs = (await evPoolOf(it.id, it.name)).filter(q => q.subj === EA.subj); } catch (_) {}
       if (!qs.length) { bad.push(L.name + ' · ' + it.name); continue; }
       /* 영어는 단어·문법 앱마다 본문 순서대로 5등분, 다른 과목은 과 전체를 단원 순서대로 5등분 */
-      const gs = [...new Set(qs.filter(q => !q.near).map(epGroup))], at = new Map(gs.map((g, i) => [g, i]));
+      const pos = l => { const gs = [...new Set(l.map(epGroup))]; return new Map(gs.map((g, i) => [g, i / gs.length])); }, at = pos(qs.filter(q => !q.near && q.kind !== 'tp')), atT = pos(qs.filter(q => q.kind === 'tp'));
       /* 지문형 어법은 마지막 문장의 자리로 회차를 정해, 뒤 본문이 앞 회차에 나오지 않게 한다 */
-      qs.forEach(q => pool.push({ q, p: Math.floor(at.get(q.near ? epGroup({ key: q.near[4] }) : epGroup(q)) / gs.length * EP_R) }));
+      qs.forEach(q => pool.push({ q, p: Math.floor((q.kind === 'tp' ? atT : at).get(q.near ? epGroup({ key: q.near[4] }) : epGroup(q)) * EP_R) }));
     }
-    if (EA.subj === 'en') epSpace(pool.map(x => x.q));
+    if (EA.subj === 'en') { epSpace(pool.map(x => x.q)); epPlace(pool); }
     if (EA.subj !== 'en') { const gs = [...new Set(pool.map(x => epGroup(x.q)))], at = new Map(gs.map((g, i) => [g, i])); pool.forEach(x => { x.p = Math.floor(at.get(epGroup(x.q)) / gs.length * EP_R); }); }
     if (!pool.length) { bad.push(epBook(L) + ' ' + L.name + ': 낼 문제가 없어 뺌'); continue; }
     for (let r = 0; r < EP_R; r++) { const f = c => pool.filter(x => c(x.p)).map(x => x.q); const R = EA.subj === 'en' ? epPickEn(f(p => p === r), f(p => p < r), used, EP.n) : { qs: epPick(f(p => p === r), f(p => p < r), used, EP.n), lack: 0 }; rows.push({ L, sch, g: epGradeOf(L), w: r + 1, qs: R.qs, lack: R.lack, total: pool.length }); }
