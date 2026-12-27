@@ -2431,7 +2431,7 @@ async function rtSolve(x) {
   } });
 }
 /* --- 선생님: 평가 출제 --- */
-const EA = { bid: null, folder: null, path: [], sel: null, n: 20, items: [], subj: 'en', kind: 'weekly', ttype: 'all', tval: '', tvals: [], roster: [], prep: null, title: '', busy: false, j: false }; // j: J 폴더에서 연 주간평가 관리 화면. 아니면 월말평가만 다룬다
+const EA = { bid: null, folder: null, path: [], sel: null, n: 20, items: [], subj: 'en', kind: 'weekly', ttype: 'all', tval: '', tvals: [], roster: [], prep: null, title: '', busy: false, j: false, units: null, planOpen: false }; // j: J 폴더에서 연 주간평가 관리 화면. 아니면 월말평가만 다룬다
 /* 학습 자료실의 폴더 줄에서 바로 출제 화면으로: 큰 폴더·과·평가 종류·과목을 미리 골라 둔다 */
 /* 출제 창에서 고른 값(과·평가 종류·문제 수·대상)으로 출제 화면을 거치지 않고 바로 출제 */
 async function evQuick() {
@@ -2619,7 +2619,7 @@ async function renderExamAdmin() {
   f.append(h('div', 'text-xs text-slate-500 mt-2 font-bold', '선택한 과: ' + (evScopeName() || '-') + ' · 학습앱 ' + cand.length + '개'));
   f.append(btn('🎲 문제 뽑아 보기', B1 + ' mt-3', async () => evPrepare(cand)));
   v.append(f);
-  if (EA.j) f.append(epForm());
+  if (EA.j) f.append(epForm()); if (EA.j && sup) f.append(epPlanBox());
   const P = EA.prep; if (P) v.append(P.plan ? epPreview(P) : evPreview(P));
   await evIssued(v);
 }
@@ -2849,6 +2849,58 @@ function epPickEn(now, past, used, n) {
   const ord = q => EP_SEC.indexOf(q.sec) * 10 + (q.psg ? 5 : 0);
   return { qs: got.map((q, i) => [ord(q), i, q]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]), lack };
 }
+/* ----- 계획표: 학교·학년·과목마다 쓸 교재 폴더(p)를 정해 두고 한 줄씩 만든다 (본원만) -----
+   u: 단원으로 볼 폴더의 깊이(교재 폴더 바로 아래 = 1). 없으면 학습앱이 들어 있는 폴더. n: [처음, 끝] 단원 번호(1학기 범위) */
+const EP_PLAN = [
+  { s: 'jg', g: 2, j: 'en', f: 'B', p: ['CM내신', '고등부', '영어1', 'YBM박'] },
+  { s: 'on', g: 2, j: 'en', f: 'B', p: ['CM내신', '고등부', '영어1', '능률오'] },
+  { s: 'er', g: 1, j: 'ma', f: 'C', p: ['CM중등', '중1'] },
+  { s: 'er', g: 2, j: 'ma', f: 'C', p: ['CM중등', '중2'] },
+  { s: 'er', g: 3, j: 'ma', f: 'C', p: ['CM중등', '중3'] },
+  { s: 'jg', g: 1, j: 'ma', f: 'C', p: ['CM고등', '고1', '공통수학1미래엔 교과서 문제풀이'] },
+  { s: 'on', g: 1, j: 'ma', f: 'C', p: ['CM고등', '고1', '공통수학1 비상 교과서 문제풀이'] },
+  { s: 'jg', g: 2, j: 'ma', f: 'C', p: ['CM고등', '미래엔 대수'] },
+  { s: 'er', g: 1, j: 'ko', f: 'gmwosodc8', p: ['중1(미래엔 민)'] },
+  { s: 'er', g: 2, j: 'ko', f: 'gmwosodc8', p: ['중2(비상 박)'] },
+  { s: 'er', g: 3, j: 'ko', f: 'gmwosodc8', p: ['중3'] },
+  { s: 'jg', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1미래엔'] },
+  { s: 'on', g: 1, j: 'ko', f: 'gmwosodc8', p: ['고1', '공통국어1해냄'] },
+  { s: 'jg', g: 1, j: 'hi', f: 'E', p: ['고등', '미래엔 한국사1'] },
+  { s: 'on', g: 1, j: 'hi', f: 'E', p: ['고등', '해냄 한국사1'] },
+  { s: 'er', g: 1, j: 'sci', f: 'gmwospdji', p: ['중1'] },
+  { s: 'er', g: 2, j: 'sci', f: 'gmwospdji', p: ['중2'] },
+  { s: 'jg', g: 1, j: 'sci', f: 'gmwospdji', p: ['미래엔통과1'] },
+  { s: 'on', g: 1, j: 'sci', f: 'gmwospdji', p: ['비상통과1'] },
+  { s: 'jg', g: 1, j: 'so', f: 'E', p: ['고등', '미래엔 통합사회1'] },
+  { s: 'on', g: 1, j: 'so', f: 'E', p: ['고등', '미래엔 통합사회1'] }
+];
+const epPlanNm = r => EP_SCH[r.s].hs + ' ' + r.g + '학년 ' + epSjN(r.j, r.s) + ' · ' + r.p[r.p.length - 1];
+/* 교재 폴더를 찾아 화면의 과목·학년·학교를 그 줄에 맞춘다. 못 찾으면 어느 폴더에서 막혔는지 알려 준다 */
+async function epPlanSet(r) {
+  const nz = x => String(x).replace(/\s/g, '').toLowerCase(); EA.folder = r.f; EA.prep = null; EA.sel = null; EA.path = []; EA.subj = r.j; EA.ttype = 'grade'; EA.tval = (EP_SCH[r.s].mid ? '중' : '고') + r.g; EP.sch = r.s; EP.g = r.g;
+  await evLoadItems(); EA.itemsFor = EA.bid + '|' + EA.folder; let pid = null, top = null;
+  for (const nm of r.p) { const k = evKids(pid).filter(i => i.type === 'folder'), x = k.find(i => nz(i.name) === nz(nm)) || k.find(i => nz(i.name).includes(nz(nm))); if (!x) throw new Error('"' + nm + '" 폴더가 없습니다. 있는 폴더: ' + k.map(i => i.name).join(', ')); EA.path.push(pid = x.id); top = x; }
+  return top;
+}
+function epPlanUnits(r, top) {
+  let l = [top]; if (r.u) for (let i = 0; i < r.u; i++) l = l.flatMap(f => { const k = evKids(f.id).filter(x => x.type === 'folder').sort(epByOrder); return k.length ? k : [f]; }); else l = epLessons(top);
+  l = l.filter(f => evDescend(f.id).length); return r.n ? l.slice(r.n[0] - 1, r.n[1]) : l;
+}
+/* 구성 보기: 폴더와 학습앱마다 읽을 수 있는 문제 수 */
+async function epPlanTree(r, box) {
+  const top = await epPlanSet(r), lines = [], apps = evDescend(top.id), cnt = new Map(); let n = 0;
+  const one = async it => { let s = '0'; try { const c = {}; (await evPoolOf(it.id, it.name)).forEach(q => { const k = q.subj + '.' + q.kind + (q.twin ? '쌍' : ''); c[k] = (c[k] || 0) + 1; }); s = Object.entries(c).map(([k, v]) => k + v).join(' ') || '0'; } catch (_) { s = '읽기 오류'; } cnt.set(it.id, s); toast('문제 세는 중... ' + (++n) + ' / ' + apps.length); };
+  for (let i = 0; i < apps.length; i += 6) await Promise.all(apps.slice(i, i + 6).map(one)); toast('');
+  (function go(p, d) { evKids(p).slice().sort(epByOrder).forEach(i => { if (i.type === 'folder') { lines.push('  '.repeat(d) + '[' + i.name + '] 앱 ' + evDescend(i.id).length); go(i.id, d + 1); } else if (i.htmlPage) lines.push('  '.repeat(d) + '- ' + i.name + ': ' + cnt.get(i.id)); }); })(top.id, 0);
+  box.textContent = epPlanNm(r) + '\n' + lines.join('\n'); box.classList.remove('hidden');
+}
+function epPlanBox() {
+  const d = h('details', 'mt-3 p-3 bg-white border border-slate-200 rounded-xl'), sm = h('summary', 'text-sm font-bold text-slate-700 cursor-pointer', '🗂️ 학교·학년·과목 계획표'); d.append(sm); d.open = !!EA.planOpen; d.ontoggle = () => { EA.planOpen = d.open; };
+  EP_PLAN.forEach(r => {
+    const row = h('div', 'flex flex-wrap items-center gap-2 mt-2 text-xs font-bold text-slate-700'), out = h('pre', 'hidden w-full text-[11px] font-normal text-slate-600 whitespace-pre-wrap');
+    row.append(h('span', 'min-w-[16rem]', epPlanNm(r)), btn('구성 보기', B2, async () => { try { await epPlanTree(r, out); } catch (e) { toast(''); out.textContent = e.message; out.classList.remove('hidden'); } }), btn('5회분 뽑기', B2, async () => { try { const top = await epPlanSet(r); EA.units = epPlanUnits(r, top); await epPrepare(); } catch (e) { toast(''); alert(e.message); } finally { EA.units = null; } }), out); d.append(row);
+  }); return d;
+}
 function epForm() {
   const b = h('div', 'mt-4 p-3 bg-white border-2 border-indigo-200 rounded-xl'), n = h('select', 'p-2 border border-slate-300 rounded-xl text-xs font-bold bg-white'), row = h('div', 'flex flex-wrap items-center gap-2');
   b.append(h('div', 'text-sm font-bold text-indigo-700', '📚 과별 주간평가 5회분 자동 만들기'), h('div', 'text-[11px] text-slate-500 mt-1 mb-2', '위에서 고른 과마다 1회~5회를 한꺼번에 만들어 둡니다. 학생은 "주간평가"에서 학교 → 학년 → 과목 → 과 → 회차를 골라, 정한 평가일과 시간에만 풉니다. 과나 교재를 여러 개 체크해도 됩니다. (교재를 고르면 안의 모든 과 · 4과 = 20회)'));
@@ -2887,9 +2939,9 @@ function epPlace(pool) {
 async function epPrepare() {
   if (EA.ttype === 'grade' && !EA.tval) return alert('대상을 선택하세요.');
   if (EA.ttype === 'student' && !evStuIds().length) return alert('학생을 한 명 이상 고르세요.');
-  let less = [...new Set(evSel().map(id => EA.items.find(i => i.id === id)).filter(Boolean).sort(epByOrder).flatMap(epLessons))];
+  let less = EA.units || [...new Set(evSel().map(id => EA.items.find(i => i.id === id)).filter(Boolean).sort(epByOrder).flatMap(epLessons))];
   if (!less.length) return alert('과를 한 개 이상 고르세요.');
-  if (less.length > 12) return alert('한 번에 12개 과까지 만들 수 있습니다.');
+  if (less.length > 12 && !EA.units) return alert('한 번에 12개 과까지 만들 수 있습니다.');
   const noS = less.filter(L => !epSchOf(L)), noG = less.filter(L => !epGradeOf(L));
   if (noS.length) return alert('어느 학교 평가인지 알 수 없습니다. 학교를 고르세요: ' + noS.slice(0, 5).map(L => L.name).join(', '));
   if (noG.length) return alert('몇 학년 평가인지 알 수 없습니다. 학년을 고르세요: ' + noG.slice(0, 5).map(L => L.name).join(', '));
