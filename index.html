@@ -3389,11 +3389,13 @@ function epJDraw() {
   const add = epHAdm() && EP_SCH[s] && EV_SUBJ[j] ? u => list.append(btn('➕ HTML 문제 추가' + (u ? ' (이 단원의 새 회차)' : ''), 'bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs px-3 py-2.5 rounded-xl font-bold self-start', async () => epHAdd(s, G, j, u))) : () => {};
   if (!l) { add(null); if (!inJ.length) return none(epSjN(j, s) + ' 주간평가는 준비 중입니다.'); const m = new Map(); inJ.slice().sort((a, b) => a.createdAt - b.createdAt || a.planO - b.planO).forEach(w => { if (!m.has(w.planL)) m.set(w.planL, []); m.get(w.planL).push(w); }); return m.forEach((ws, id) => list.append(epJFold(nmL(ws[0]), bg + '/' + j + '/' + id, ws))); }
   if (!inL.length) return none('이 과의 주간평가가 없습니다.');
-  add(inL[0]);
+  add(inL[0]); const RD = 'bg-white border border-rose-300 text-rose-600 text-xs px-2.5 py-2 rounded-xl font-bold', have = new Set(inL.map(w => w.planW)); let next = 1;
+  const gap = to => { for (; next < to; next++) if (epHAdm() && !have.has(next)) { const k = next; list.append(epJRow('▫️', k + '회', '비어 있음', null, btn('➕ 이 회차에 HTML 넣기', 'bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs px-3 py-2 rounded-xl font-bold', async () => epHAdd(s, G, j, inL[0], k)))); } next = to + 1; };
   inL.forEach(w => {
+    gap(w.planW);
     const n = w.hp ? 'HTML 문제' : epN(w) + '문항';
     if (!stu && w.hp) { const tr = async () => epHtml(w, false); return list.append(epJRow('🧩', w.planW + '회', n + (w.hn ? ' · 점수 저장 안 됨' : ''), tr, btn('✏️ 열어보기', B1, tr), ...(epHOwn(w) ? [btn('🔁 HTML 바꾸기', B2, async () => epHReplace(w)), btn('🗑 삭제', 'bg-white border border-rose-300 text-rose-600 text-xs px-2.5 py-2 rounded-xl font-bold', async () => epHDel(w))] : []))); }
-    if (!stu) { const tr = async () => { const qs = await epQs(w); epJShow(true); epTry('weekly', w.title, qs, epJBack); }; return list.append(epJRow('📝', w.planW + '회', n, tr, btn('✏️ 풀어보기', B1, tr), btn('📖 문제·정답', B2, async () => epLook(w.title, await epQs(w))))); }
+    if (!stu) { const tr = async () => { const qs = await epQs(w); epJShow(true); epTry('weekly', w.title, qs, epJBack); }; return list.append(epJRow('📝', w.planW + '회', n, tr, btn('✏️ 풀어보기', B1, tr), btn('📖 문제·정답', B2, async () => epLook(w.title, await epQs(w))), ...(epHAdm() ? [btn('🔁 HTML로 바꾸기', B2, async () => epHAdd(s, G, j, w, w.planW, w)), btn('🗑 삭제', RD, async () => epRoundDel(w))] : []))); }
     const d = (D.done[w.id] || {}).examDone ? D.done[w.id] : null, op = EP.gate && EP.gate.open, tr = epTries(d);
     const run = async () => { if (!op) return alert(epWhy(EP.gate)); if (d && !confirm(w.title + '\n지금까지 ' + tr.length + '번 풀었습니다. (' + tr.map(x => x + '점').join(' → ') + ')\n다시 풀까요?')) return; EP.j = true; await epStart(w); if ($('view-weekly').classList.contains('hidden')) EP.j = false; };
     list.append(epJRow('📝', w.planW + '회', n + (d ? ' · ✅ ' + tr.map(x => x + '점').join(' → ') : ''), run, btn(!op ? '🔒 잠김' : d ? '다시 풀기' : '풀기', op ? B1 : B2, run)));
@@ -3427,31 +3429,40 @@ async function epHtml(w, real) {
 const epHAdm = () => S.me.role === 'super' || S.me.role === 'sub', epHBid = () => S.me.role === 'super' ? 'main' : S.me.branchId, epHOwn = w => w.hp && epHAdm() && (S.me.role === 'super' || w.hb === S.me.branchId);
 /* 내가 다루는 지점(본원은 모든 지점)의 과별 주간평가 */
 async function epHAll() { const out = []; for (const b of S.me.role === 'super' ? S.branches.map(x => x.id) : [S.me.branchId]) (await db.collection('hw').where('branchId', '==', b).get()).docs.forEach(d => { const w = { id: d.id, ...d.data() }; if (w.planId) out.push(w); }); return out; }
-/* unit: 회차를 더할 과(그 과의 주간평가 하나). 없으면 새 단원 */
-async function epHAdd(s, g, j, unit) {
+/* unit: 회차를 더할 과(그 과의 주간평가 하나). 없으면 새 단원. at: 넣을 회차(없으면 마지막 다음), old: 그 회차에 있던 시험을 지우고 바꿈
+   바꿀 때는 새 문서로 넣는다. 예전 문제로 받은 점수가 새 문제의 점수로 보이지 않게 */
+async function epHAdd(s, g, j, unit, at0, old) {
   if (S.me.role === 'super' && !S.branches.length) return alert('등록된 지점이 없습니다.');
   const nm0 = EP_SCH[s].hs + ' ' + g + '학년 ' + epSjN(j, s), full = w => (w.planBook ? w.planBook + ' ' : '') + w.planName;
-  const o = await htmlForm(nm0 + (unit ? ' · ' + full(unit) : '') + ' · HTML 문제 추가', !unit, '', '단원 이름 (학생에게 보이는 이름)'); if (!o) return;
+  const o = await htmlForm(nm0 + (unit ? ' · ' + full(unit) : '') + ' · ' + (old ? at0 + '회를 HTML 문제로 바꾸기' : (at0 ? at0 + '회 ' : '') + 'HTML 문제 추가'), !unit, '', '단원 이름 (학생에게 보이는 이름)'); if (!o) return;
   const name = unit ? '' : o.name.replace(/[\s|\/]+/g, ' ').trim().slice(0, 40), noSc = !/cmResult/.test(o.html), id = 'ep_h' + Date.now(), now = Date.now();
   toast('확인하는 중...'); const all = await epHAll().finally(() => toast('')); if (!unit) unit = all.find(w => w.planS === s && w.planG === g && w.subj === j && full(w).trim() === name) || null;
-  const mine = unit ? all.filter(w => epSame(w) === epSame(unit)) : [], at = new Map(); mine.forEach(w => { const k = w.branchId + '|' + epSet(w); if (!at.has(k)) at.set(k, w); });
-  const W = mine.reduce((a, w) => Math.max(a, w.planW), 0) + 1, label = unit ? full(unit) : name; let bids = [...new Set(mine.map(w => w.branchId))];
+  const mine = unit ? all.filter(w => epSame(w) === epSame(unit) && (!old || w.planW === at0)) : [], at = new Map(); mine.forEach(w => { const k = w.branchId + '|' + epSet(w); if (!at.has(k)) at.set(k, w); });
+  if (old && !mine.length) return alert('바꿀 회차를 찾지 못했습니다. 새로고침해 주세요.');
+  const W = at0 || mine.reduce((a, w) => Math.max(a, w.planW), 0) + 1, label = unit ? full(unit) : name; let bids = [...new Set(mine.map(w => w.branchId))];
   if (!unit) { bids = [S.me.branchId]; if (S.me.role === 'super') { bids = await shareDialog('"' + name + '"을(를) 공유할 지점', [evBid()], '다음'); if (!bids) return; if (!bids.length) return alert('지점을 한 개 이상 고르세요.'); } }
-  if (!await epAsk(nm0 + '\n' + label + ' ' + W + '회로 추가합니다.' + (S.me.role === 'super' ? '\n지점: ' + epBn(bids) : '') + '\n학생은 정한 평가 시간에만 풀 수 있습니다.\n(' + epRule() + ')' + (noSc ? '\n\n⚠️ 이 HTML에는 점수를 보내는 부분(cmResult)이 없습니다. 풀 수는 있지만 점수와 주간리포트에는 남지 않습니다.' : ''), '추가하기')) return;
+  if (!await epAsk(nm0 + '\n' + label + ' ' + W + (old ? '회의 지금 문제를 지우고 새 HTML 문제로 바꿉니다.\n지운 문제는 되돌릴 수 없습니다. (이미 저장된 학생 점수 기록은 남습니다)' : '회로 추가합니다.') + (S.me.role === 'super' ? '\n지점: ' + epBn(bids) : '') + '\n학생은 정한 평가 시간에만 풀 수 있습니다.\n(' + epRule() + ')' + (noSc ? '\n\n⚠️ 이 HTML에는 점수를 보내는 부분(cmResult)이 없습니다. 풀 수는 있지만 점수와 주간리포트에는 남지 않습니다.' : ''), old ? '바꾸기' : '추가하기')) return;
   toast('저장 중...');
   try {
     await db.collection('pages').doc(id).set({ html: o.html, name: nm0 + ' ' + label + ' ' + W + '회', folder: EP_JID, branchId: epHBid(), createdAt: now });
     const x = { title: nm0 + ' ' + label + ' 주간평가 ' + W + '회', createdAt: now, planW: W, hp: id, hb: epHBid(), hn: noSc, keys: [] }, tg = { type: 'grade', grade: (EP_SCH[s].mid ? '중' : '고') + g };
     const docs = unit ? [...at.values()].map(({ id: _, qs, qp, nq, ...w }) => ({ ...w, ...x })) : bids.map(b => ({ branchId: b, kind: 'exam', examKind: 'weekly', subj: j, target: tg, targetKey: evTargetKey(tg), scopeKey: 'H/' + id, folderName: name, planId: 'h' + now, planL: 'h' + now, planS: s, planG: g, planName: name, planBook: '', planO: 0, ...x }));
     for (const d of docs) await db.collection('hw').doc().set(d);
+    if (old) for (const w of mine) await db.collection('hw').doc(w.id).delete();
   } finally { toast(''); }
-  alert('추가했습니다: ' + label + ' ' + W + '회' + (noSc ? '' : '\n"열어보기"로 끝까지 풀어 점수가 나오는지 한 번 확인해 주세요.')); await renderContent();
+  alert((old ? '바꿨습니다: ' : '추가했습니다: ') + label + ' ' + W + '회' + (noSc ? '' : '\n"열어보기"로 끝까지 풀어 점수가 나오는지 한 번 확인해 주세요.')); await renderContent();
 }
 async function epHReplace(w) {
   const o = await htmlForm(w.title + ' · HTML 바꾸기', false); if (!o) return; const noSc = !/cmResult/.test(o.html);
   if (noSc && !confirm('이 HTML에는 점수를 보내는 부분(cmResult)이 없어 점수가 남지 않습니다. 그래도 바꿀까요?')) return;
   toast('저장 중...'); try { await db.collection('pages').doc(w.hp).set({ html: o.html, updatedAt: Date.now() }, { merge: true }); delete EVC[w.hp]; if (!!w.hn !== noSc) for (const x of (await epHAll()).filter(y => y.hp === w.hp)) await db.collection('hw').doc(x.id).update({ hn: noSc }); } finally { toast(''); }
   alert('바꿨습니다.'); await renderContent();
+}
+/* 앱이 만든 회차 하나만 지운다. 본원은 공유한 모든 지점, 지점 원장은 자기 지점에서만 */
+async function epRoundDel(w) {
+  if (!confirm(w.title + '\n이 회차만 삭제할까요? ' + (S.me.role === 'super' ? '공유한 모든 지점의 ' : '') + '학생 화면에서 사라지고 되돌릴 수 없습니다.\n(이미 저장된 학생 점수 기록은 남습니다)')) return;
+  toast('삭제 중...'); try { for (const x of (await epHAll()).filter(y => epSame(y) === epSame(w) && y.planW === w.planW)) await db.collection('hw').doc(x.id).delete(); } finally { toast(''); }
+  await renderContent();
 }
 async function epHDel(w) {
   if (!confirm(w.title + '\n삭제할까요? ' + (S.me.role === 'super' ? '공유한 모든 지점의 ' : '') + '학생 화면에서 사라지고 되돌릴 수 없습니다.\n(이미 저장된 학생 점수 기록은 남습니다)')) return;
