@@ -1995,7 +1995,7 @@ function evBuild(id, name, html) {
       const nm = String(q.kind || '') + ' ' + q.stem, kind = /주제|제목|요지|주장/.test(nm) ? 'tp' : /어법/.test(nm) ? 'gp' : /어휘|낱말/.test(nm) ? 'vp' : ''; if (!kind) return;
       const raw = [].concat(q.passage || []).map(String), paras = raw.map(evTxt).filter(Boolean); if (!paras.length) return;
       if (kind !== 'tp' && !/[①②③④⑤]|\(A\)|<u\b/.test(raw.join(' '))) return;
-      out.push({ key: id + '#d' + i, itemId: id, subj: 'en', kind, x: true, fix: true, title: evTxt(q.stem), exp: evTxt(q.expl), psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras }, parts: [{ q: '', opts: q.choices.map(evTxt), ans: q.a }] });
+      out.push({ key: id + '#d' + i, itemId: id, subj: 'en', kind, x: true, fix: true, tg: kind === 'tp' ? evTg(/제목/.test(nm) ? '제목' : '요지', paras.join(' ')) : '', title: evTxt(q.stem), exp: evTxt(q.expl), psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras }, parts: [{ q: '', opts: q.choices.map(evTxt), ans: q.a }] });
     });
     return out;
   }
@@ -2070,22 +2070,24 @@ function evBuild(id, name, html) {
   });
   return out;
 }
-/* 주제 찾기: 분석지의 요지(summary) · 문단별 흐름 요약(flow) · 주제문 표시(flag:"topic")로 만든다 */
-const evFlowT = s => { const x = evTxt(s).replace(/^(도입부?|서론|본론|전개|마무리|결론)\s*(\(\d+\)|[①-⑨]|\d+)?\s*[:：=·\-–]?\s*/, '').trim(); return x.length < 4 || /^[주제요지\/·\s]*$/.test(x) ? '' : x; };
+/* 주제 찾기: 분석지의 요지(summary) · 문단별 흐름 요약(flow)으로 만든다. 주제문 고르기는 답이 둘로 보일 수 있어 내지 않는다 */
+const evFlowT = s => { const x = evTxt(s).replace(/\s*=\s*(주제|요지|주장|결론|제목)[\s\/·]*(주제|요지|주장)?\s*$/, '').replace(/^(도입부?|서론|본론|전개|마무리|결론)\s*(\(\d+\)|[①-⑨]|\d+)?\s*[:：=·\-–]?\s*/, '').replace(/^\d+\s*단계\s*[:：]\s*/, '').replace(/\s*[①-⑨]\s*/, ': ').replace(/^:\s*/, '').trim(); return x.length < 4 || /^[주제요지\/·\s]*$/.test(x) ? '' : x; };
+/* 두 보기가 같은 낱말을 함께 쓰면(재정 목표 / 재정 목표 설정) 답이 둘로 보일 수 있으므로 함께 내지 않는다 */
+const evWords = s => String(s).split(/[^가-힣A-Za-z0-9]+/).map(w => w.length > 2 ? w.replace(/(으로|에서|에게|하기|하는|이란|란|의|을|를|이|가|은|는|과|와|에|로|도)$/, '') : w).filter(w => w.length >= 2);
+const evClash = (a, b) => { const A = evWords(a), B = evWords(b); return A.some(x => B.some(y => x.includes(y) || y.includes(x))); };
+/* 같은 지문에서 같은 종류(요지·제목)를 한 회차에 두 번 묻지 않게 하는 이름 */
+const evTg = (k, s) => k + '|' + String(s).replace(/[^A-Za-z0-9]/g, '').slice(0, 60).toLowerCase();
 function evTopic(id, SH, out) {
   const P = SH.map(s => ({ sum: evTxt(s && s.summary), ss: ((s && s.sentences) || []).map(x => ({ en: Array.isArray(x.chunks) ? evTxt(x.chunks.map(c => c.en).join(' ')).replace(/\s+([,.!?;:])/g, '$1') : '', ko: evTxt(x.ko), flag: x.flag || '', n: x.n })), flow: (Array.isArray(s && s.flow) ? s.flow : []).map(f => ({ t: evFlowT(f && f.title), nums: (f && f.nums) || [] })) }));
-  const allFlow = [...new Set(P.flatMap(p => p.flow.map(f => f.t)).filter(Boolean))];
   P.forEach((p, i) => {
     if (p.ss.length < 4 || p.ss.some(s => !s.en)) return;
     const psg = { title: '다음 글을 읽고 물음에 답하세요', src: '', paras: [p.ss.map(s => s.en).join(' ')] }, others = [...new Set(P.filter((o, j) => j !== i && o.sum && o.sum !== p.sum).map(o => o.sum))];
-    if (p.sum && others.length >= 2) { const opts = evShuffle([p.sum, ...evShuffle(others).slice(0, 4)]); out.push({ key: id + '#p' + i + 's', itemId: id, subj: 'en', kind: 'tp', x: true, title: '다음 글의 주제(요지)로 가장 적절한 것은?', psg, exp: p.sum, parts: [{ q: '', opts, ans: opts.indexOf(p.sum) }] }); }
+    if (p.sum && others.length >= 2) { const opts = evShuffle([p.sum, ...evShuffle(others).slice(0, 4)]); out.push({ key: id + '#p' + i + 's', itemId: id, subj: 'en', kind: 'tp', x: true, tg: evTg('요지', psg.paras[0]), title: '다음 글의 주제(요지)로 가장 적절한 것은?', psg, exp: p.sum, parts: [{ q: '', opts, ans: opts.indexOf(p.sum) }] }); }
     p.flow.forEach((f, j) => {
-      const body = p.ss.filter(s => f.nums.includes(s.n)), ds = allFlow.filter(x => x !== f.t && !x.includes(f.t) && !f.t.includes(x)); if (!f.t || body.length < 2 || ds.length < 4) return;
-      const opts = evShuffle([f.t, ...evShuffle(ds).slice(0, 4)]);
+      const body = p.ss.filter(s => f.nums.includes(s.n)), ds = []; evShuffle([...new Set(P.flatMap((o, k) => k === i ? [] : o.flow.map(y => y.t)).filter(Boolean))]).forEach(x => { if (ds.length < 4 && !evClash(x, f.t) && !ds.some(y => evClash(x, y))) ds.push(x); }); if (!f.t || body.length < 2 || ds.length < 4) return;
+      const opts = evShuffle([f.t, ...ds]);
       out.push({ key: id + '#p' + i + 'f' + j, itemId: id, subj: 'en', kind: 'tp', x: true, title: '다음 글의 중심 내용(주제)으로 가장 적절한 것은?', psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras: [body.map(s => s.en).join(' ')] }, exp: body.map(s => s.ko).filter(Boolean).join(' '), parts: [{ q: '', opts, ans: opts.indexOf(f.t) }] });
     });
-    const top = p.ss.filter(s => s.flag === 'topic' && !/\?$/.test(s.en)), rest = p.ss.filter(s => !s.flag && s.en.length > 25);
-    if (top.length === 1 && rest.length >= 3) { const opts = evShuffle([top[0].en, ...evShuffle(rest).slice(0, 4).map(s => s.en)]); out.push({ key: id + '#p' + i + 't', itemId: id, subj: 'en', kind: 'tp', x: true, title: '다음 글의 주제를 가장 잘 나타내는 문장은?', psg, exp: '주제문: ' + top[0].ko, parts: [{ q: '', opts, ans: opts.indexOf(top[0].en) }] }); }
   });
 }
 /* 지문형 어법(진건고 기출 2번·10번 유형): 이어지는 다섯 문장의 어법 자리로 "틀린 것"과 "틀린 것의 개수"를 만든다 */
@@ -2832,18 +2834,23 @@ function epForm() {
 }
 /* 한 회차 뽑기: 이번 회차 범위(now) 먼저, 모자라면 앞 회차 범위(past)에서. 뒤 본문은 쓰지 않는다 */
 function epPick(now, past, used, n, before = []) {
-  const out = [], grp = new Set(before.map(epGroup)); let size = 0;
+  const out = [], grp = new Set(before.map(epGroup)), tgs = new Set(before.map(q => q.tg).filter(Boolean)); let size = 0;
   const take = (list, uniq) => {
     const b = {}; evShuffle(list.filter(q => !used.has(q.key))).forEach(q => (b[q.kind] = b[q.kind] || []).push(q));
     const ks = evShuffle(Object.keys(b));
     for (let r = 0; ks.some(k => b[k].length > r); r++) for (const k of ks) {
-      const q = b[k][r]; if (!q || used.has(q.key) || out.length >= n || (uniq && grp.has(epGroup(q)))) continue;
+      const q = b[k][r]; if (!q || used.has(q.key) || out.length >= n || (q.tg && tgs.has(q.tg)) || (uniq && grp.has(epGroup(q)))) continue;
       const sz = JSON.stringify(q).length; if (size + sz > 700000) continue;
-      out.push(q); used.add(q.key); grp.add(epGroup(q)); size += sz;
+      out.push(q); used.add(q.key); grp.add(epGroup(q)); if (q.tg) tgs.add(q.tg); size += sz;
     }
   };
   take(now, true); take(past, true); take(now, false); take(past, false);
   return out;
+}
+/* 단어 앱의 우리말 해석에 띄어쓰기가 없으면, 같은 영어 문장의 문법 앱 해석(띄어쓰기 있음)으로 바꿔 보여 준다 */
+function epSpace(qs) {
+  const nz = s => String(s).replace(/[^A-Za-z]/g, '').toLowerCase(), ko = new Map(qs.filter(q => q.kind === 'eb' && q.exp && q.ctx).map(q => [nz(q.exp), q.ctx]));
+  qs.forEach(q => { if (q.kind !== 'wd' || !q.ctx || !/[가-힣,]{13,}/.test(q.ctx)) return; const p = q.parts[0], k = ko.get(nz(p.q.replace(/_+/, p.opts[p.ans]))); if (k) q.ctx = k; });
 }
 async function epPrepare() {
   if (EA.ttype === 'grade' && !EA.tval) return alert('대상을 선택하세요.');
@@ -2871,6 +2878,7 @@ async function epPrepare() {
       /* 지문형 어법은 마지막 문장의 자리로 회차를 정해, 뒤 본문이 앞 회차에 나오지 않게 한다 */
       qs.forEach(q => pool.push({ q, p: Math.floor(at.get(q.near ? epGroup({ key: q.near[4] }) : epGroup(q)) / gs.length * EP_R) }));
     }
+    if (EA.subj === 'en') epSpace(pool.map(x => x.q));
     if (EA.subj !== 'en') { const gs = [...new Set(pool.map(x => epGroup(x.q)))], at = new Map(gs.map((g, i) => [g, i])); pool.forEach(x => { x.p = Math.floor(at.get(epGroup(x.q)) / gs.length * EP_R); }); }
     if (!pool.length) { bad.push(epBook(L) + ' ' + L.name + ': 낼 문제가 없어 뺌'); continue; }
     for (let r = 0; r < EP_R; r++) { const f = c => pool.filter(x => c(x.p)).map(x => x.q); const R = EA.subj === 'en' ? epPickEn(f(p => p === r), f(p => p < r), used, EP.n) : { qs: epPick(f(p => p === r), f(p => p < r), used, EP.n), lack: 0 }; rows.push({ L, sch, g: epGradeOf(L), w: r + 1, qs: R.qs, lack: R.lack, total: pool.length }); }
