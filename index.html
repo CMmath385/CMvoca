@@ -2431,7 +2431,7 @@ async function rtSolve(x) {
   } });
 }
 /* --- 선생님: 평가 출제 --- */
-const EA = { bid: null, folder: null, path: [], sel: null, n: 20, items: [], subj: 'en', kind: 'weekly', ttype: 'all', tval: '', tvals: [], roster: [], prep: null, title: '', busy: false };
+const EA = { bid: null, folder: null, path: [], sel: null, n: 20, items: [], subj: 'en', kind: 'weekly', ttype: 'all', tval: '', tvals: [], roster: [], prep: null, title: '', busy: false, j: false }; // j: J 폴더에서 연 주간평가 관리 화면. 아니면 월말평가만 다룬다
 /* 학습 자료실의 폴더 줄에서 바로 출제 화면으로: 큰 폴더·과·평가 종류·과목을 미리 골라 둔다 */
 /* 출제 창에서 고른 값(과·평가 종류·문제 수·대상)으로 출제 화면을 거치지 않고 바로 출제 */
 async function evQuick() {
@@ -2473,7 +2473,7 @@ function evBulkBar(folders) {
   const go = () => { if (!on.size) return alert('과를 한 개 이상 체크하세요.'); const sel = folders.filter(f => on.has(f.id)); evAsk(sel.length > 3 ? sel.slice(0, 3).map(f => f.name).join('·') + ' 외 ' + (sel.length - 3) + '개 과' : sel.map(f => f.name).join('·'), (k, n, tg) => evJumpMulti(sel.map(f => f.id), k, n, tg)); };
   const row = h('div', 'flex flex-wrap items-center gap-2 mt-2');
   row.append(btn('📤 선택한 과 출제하기', B1, async () => go()));
-  row.append(btn('📋 출제 내역', B2, async () => { EA.restored = true; EA.folder = S.folder; EA.prep = null; EA.items = []; EA.itemsFor = ''; EA.bid = evBid(); setView('exam'); }));
+  row.append(btn('📋 출제 내역', B2, async () => { EA.j = false; EA.restored = true; EA.folder = S.folder; EA.prep = null; EA.items = []; EA.itemsFor = ''; EA.bid = evBid(); setView('exam'); }));
   box.append(allLb, chips, row); return box;
 }
 const evBid = () => S.me.role === 'super' ? (S.viewBranch !== 'main' ? S.viewBranch : (S.branches[0] || {}).id || null) : S.me.branchId;
@@ -2528,7 +2528,7 @@ function evAsk(label, go) {
     const n = +ns.value, tg = { type: t, val: t === 'grade' ? tv.value : t === 'student' ? vals[0] : '', vals: t === 'student' ? vals : [] }; ov.remove(); go(k, n, tg);
   };
   c.append(h('h3', 'text-base font-bold text-slate-800', '어떤 평가를 출제할까요?'), h('div', 'text-xs text-slate-500 font-bold break-all', '📁 ' + label),
-    ns, tt, tv, sw, msg, btn('📅 주간평가', B1 + ' w-full !py-3 text-sm', async () => done('weekly')), btn('🗓️ 월말평가', B1 + ' w-full !py-3 text-sm', async () => done('monthly')), btn('취소', B2 + ' w-full', async () => ov.remove()));
+    ns, tt, tv, sw, msg, h('div', 'text-xs text-slate-500', '주간평가는 「J · 주간/월간 평가」 폴더에서 만듭니다.'), btn('🗓️ 월말평가', B1 + ' w-full !py-3 text-sm', async () => done('monthly')), btn('취소', B2 + ' w-full', async () => ov.remove()));
   ov.append(c); ov.onclick = e => { if (e.target === ov) ov.remove(); }; document.body.append(ov);
 }
 const EVSAVE = 'evSel';
@@ -2561,6 +2561,7 @@ async function renderExamAdmin() {
   if (sup && !S.branches.length) return v.append(h('div', 'text-center py-10 text-slate-400 text-sm', '등록된 지점이 없습니다.'));
   if (!EA.restored) { EA.restored = true; evRestore(); }
   if (!EA.bid || (!sup && EA.bid !== S.me.branchId)) EA.bid = sup ? (S.viewBranch !== 'main' ? S.viewBranch : S.branches[0].id) : S.me.branchId;
+  const kd = EA.j ? 'weekly' : 'monthly'; if (EA.kind !== kd) { EA.kind = kd; EA.prep = null; }
   if (!EA.folder) EA.folder = (evFolderOpts().find(f => f.id === 'B') || evFolderOpts()[0] || {}).id;
   toast('불러오는 중...');
   try {
@@ -2573,10 +2574,9 @@ async function renderExamAdmin() {
   EA.path = EA.path.filter((id, i) => EA.items.some(x => x.id === id && (x.parentId || null) === (i ? EA.path[i - 1] : null))); evRemember();
   const IN = 'p-2 border border-slate-300 rounded-xl text-xs font-bold bg-white', LB = 'text-xs font-bold text-slate-500 mt-3 mb-1';
   const mk = (opts, val, fn) => { const e = h('select', IN + ' w-full'); opts.forEach(([a, t]) => { const o = h('option', '', t); o.value = a; e.append(o); }); e.value = val; e.onchange = () => safe(async () => { await fn(e.value); }); return e; };
-  v.append(h('h2', 'text-lg font-bold text-slate-800 mb-1', '📅 주간·월말평가 출제'), h('p', 'text-xs text-slate-500 mb-2', '과(폴더)를 고르면 그 안의 학습앱 문제에서 20문항을 랜덤으로 뽑습니다. 같은 과를 다시 출제하면 이미 낸 문제는 빠집니다.'));
+  v.append(h('h2', 'text-lg font-bold text-slate-800 mb-1', EA.j ? '📅 주간평가 관리' : '🗓️ 월말평가 출제'), h('p', 'text-xs text-slate-500 mb-2', (EA.j ? '' : '주간평가는 「J · 주간/월간 평가」 폴더에 있습니다. ') + '과(폴더)를 고르면 그 안의 학습앱 문제에서 20문항을 랜덤으로 뽑습니다. 같은 과를 다시 출제하면 이미 낸 문제는 빠집니다.'));
   const f = h('div', 'p-4 bg-slate-50 border border-slate-200 rounded-2xl');
   if (sup) { f.append(h('div', LB, '지점')); f.append(mk(S.branches.map(b => [b.id, b.academyName]), EA.bid, async x => { EA.bid = x; EA.folder = null; EA.path = []; EA.sel = null; EA.items = []; EA.prep = null; EA.tval = ''; await renderExamAdmin(); })); }
-  f.append(h('div', LB, '평가 종류')); f.append(mk([['weekly', '주간평가'], ['monthly', '월말평가']], EA.kind, async x => { EA.kind = x; EA.prep = null; await renderExamAdmin(); }));
   f.append(h('div', LB, '대상'));
   f.append(mk([['all', '전체 학생'], ['grade', '학년 선택'], ['student', '학생 선택 (여러 명)']], EA.ttype, async x => { EA.ttype = x; EA.tval = ''; EA.tvals = []; EA.prep = null; await renderExamAdmin(); }));
   if (EA.ttype === 'student') {
@@ -2619,7 +2619,7 @@ async function renderExamAdmin() {
   f.append(h('div', 'text-xs text-slate-500 mt-2 font-bold', '선택한 과: ' + (evScopeName() || '-') + ' · 학습앱 ' + cand.length + '개'));
   f.append(btn('🎲 문제 뽑아 보기', B1 + ' mt-3', async () => evPrepare(cand)));
   v.append(f);
-  f.append(epForm());
+  if (EA.j) f.append(epForm());
   const P = EA.prep; if (P) v.append(P.plan ? epPreview(P) : evPreview(P));
   await evIssued(v);
 }
@@ -2781,10 +2781,10 @@ function evBatchCard(docs, dm) {
 }
 async function evIssued(v) {
   const [hs, ds] = await Promise.all([db.collection('hw').where('branchId', '==', EA.bid).get(), db.collection('hwdone').where('branchId', '==', EA.bid).get()]);
-  const exams = hs.docs.map(d => ({ id: d.id, ...d.data() })).filter(w => w.kind === 'exam').sort((a, b) => b.createdAt - a.createdAt), dm = {}; ds.docs.forEach(d => { dm[d.id] = d.data(); });
-  v.append(h('div', 'text-sm font-bold text-slate-600 mt-5 mb-2', '출제한 평가 ' + (exams.filter(w => !w.batchId && !w.planId).length + new Set(exams.filter(w => w.planId).map(epSet)).size + new Set(exams.filter(w => w.batchId).map(w => w.batchId)).size) + '건'));
+  const exams = hs.docs.map(d => ({ id: d.id, ...d.data() })).filter(w => w.kind === 'exam' && (w.examKind === 'weekly') === !!EA.j).sort((a, b) => b.createdAt - a.createdAt), dm = {}; ds.docs.forEach(d => { dm[d.id] = d.data(); });
+  v.append(h('div', 'text-sm font-bold text-slate-600 mt-5 mb-2', (EA.j ? '주간평가 ' : '출제한 월말평가 ') + (exams.filter(w => !w.batchId && !w.planId).length + new Set(exams.filter(w => w.planId).map(epSet)).size + new Set(exams.filter(w => w.batchId).map(w => w.batchId)).size) + '건'));
   const seenB = new Set();
-  await epDayCard(v);
+  if (EA.j) await epDayCard(v);
   epAdmin(v, exams.filter(w => w.planId), dm);
   if (!exams.length) v.append(h('div', 'text-center py-6 text-slate-400 text-sm', '아직 출제한 평가가 없습니다.'));
   exams.filter(w => !w.planId).forEach(w => {
@@ -3149,7 +3149,7 @@ const epJFold = (nm, id, ws) => { const n = ws.filter(w => ((S.epW.done || {})[w
 function epJTop(list) {
   if (!S.epW) return list.append(h('div', 'p-3 text-sm font-bold text-rose-500', '주간평가를 불러오지 못했습니다. 새로고침해 주세요.'));
   EP_HS.forEach(k => list.append(epJFold(EP_SCH[k].hs, 'EP:' + k, S.epW.ws.filter(w => w.planS === k))));
-  if (S.me.role !== 'student') list.append(btn('⚙️ 평가일·공유·결과 관리', B2, async () => { EA.restored = true; EA.folder = 'B'; EA.path = []; EA.sel = null; EA.prep = null; EA.items = []; EA.itemsFor = ''; EA.bid = evBid(); setView('exam'); }));
+  if (S.me.role !== 'student') list.append(btn('⚙️ 평가일·공유·결과 관리', B2, async () => { EA.j = true; EA.restored = true; EA.folder = 'B'; EA.path = []; EA.sel = null; EA.prep = null; EA.items = []; EA.itemsFor = ''; EA.bid = evBid(); setView('exam'); }));
 }
 function epJDraw() {
   const [s, g, j, l] = S.folderId.slice(3).split('/'), D = S.epW || { ws: [], done: {} }, inS = D.ws.filter(w => w.planS === s);
