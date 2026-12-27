@@ -1993,7 +1993,7 @@ function evBuild(id, name, html) {
     /* 어람중 기출 유형: 다섯 단어 중 우리말 뜻이 알맞지 않은 것 (틀린 뜻은 다른 단어의 뜻) */
     const VW = V.words.map((w, i) => ({ en: evTxt(w.en), ko: evTxt(w.ko), i })).filter(w => w.en && w.ko);
     for (let a = 0; a + 5 <= VW.length; a += 5) {
-      const W = VW.slice(a, a + 5), r = (a / 5 * 2 + 1) % 5, bad = VW.find((x, k) => (k < a || k >= a + 5) && !W.some(y => evClash(y.ko, x.ko) || y.ko === x.ko)); if (!bad) continue;
+      const W = VW.slice(a, a + 5), r = (a / 5 * 2 + 1) % 5, bs = VW.filter((x, k) => (k < a || k >= a + 5) && !W.some(y => evClash(y.ko, x.ko) || y.ko === x.ko)), bad = bs[(a / 5 * 7 + 3) % bs.length]; if (!bad) continue; // 틀린 뜻은 문제마다 다른 단어에서
       out.push({ key: id + '#v' + a, itemId: id, subj: 'en', kind: 'w5', x: true, sch: 'er', near: W.map(w => id + '#w' + w.i).concat(W.map(w => id + '#f' + w.i)), title: '단어와 우리말 뜻이 알맞게 짝지어지지 않은 것은?', exp: W[r].en + ': ' + W[r].ko, parts: [{ q: '', opts: W.map((w, k) => w.en + ' — ' + (k === r ? bad.ko : w.ko)), ans: r }] });
     }
     return out;
