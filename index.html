@@ -649,7 +649,7 @@ function setView(v) {
   if (S.me.role !== 'student') views.push(['settings', S.me.role === 'sub' ? '⚙️ 학원 설정' : '⚙️ 본원 로고']);
   if (S.me.role === 'super') views.push(['branches', '🏛️ 지점 관리'], ['pdflib', '📚 PDF 자료실'], ['import', '💾 백업·가져오기']);
   if (S.me.role !== 'student') views.push(['trash', '🗑 휴지통']);
-  if (S.me.isTeacher) views.splice(0, views.length, ['content', '📂 학습 자료실']); // 강사는 학습 자료실만
+  if (S.me.isTeacher) views.splice(0, views.length, ['content', '📂 학습 자료실'], ['weekly', '📅 주간평가']); // 강사는 학습 자료실과, 원장이 공유한 과별 주간평가만
   const nav = $('view-nav'); nav.innerHTML = '';
   nav.classList.toggle('hidden', views.length < 2);
   views.forEach(([id, label]) => nav.append(btn(label, 'flex-1 py-2 rounded-lg text-xs font-bold ' + ((v === id || ((v === 'manage' || v === 'exam') && id === 'content')) ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'), () => id === 'wordbattle' ? (location.href = 'word-battle/') : setView(id))));
@@ -2275,6 +2275,7 @@ function evRun(v, o) {
 async function renderEval(kind) {
   const v = $('view-' + kind); v.innerHTML = ''; const nm = evKindName(kind);
   v.append(h('h2', 'text-lg font-bold text-slate-800 mb-3', (kind === 'weekly' ? '📅 ' : '🗓️ ') + nm));
+  if (S.me.isTeacher) return kind === 'weekly' ? epTeacher(v) : undefined;
   toast('불러오는 중...'); const { list, done } = await loadMyHw(); toast('');
   const all = list.filter(w => w.kind === 'exam' && w.examKind === kind), exams = all.filter(w => !w.planId);
   if (kind === 'weekly') { const pw = all.filter(w => w.planId); if (pw.length) { EP.gate = await epGate(); if (epStudent(v, pw, done)) return; } }
@@ -2884,21 +2885,84 @@ function epPreview(P) {
   P.rows.forEach((r, i) => {
     if (!i || P.rows[i - 1].L !== r.L) box.append(h('div', 'text-xs font-bold text-indigo-700 mt-2 pt-2 border-t border-slate-100', epBook(r.L) + ' ' + r.L.name + ' · ' + EP_SCH[r.sch].hs + ' ' + r.g + '학년 · 낼 수 있는 문제 ' + r.total + '개'));
     const less = r.qs.length < EP.n; box.append(h('div', 'text-xs py-0.5 ' + (less ? 'text-rose-600 font-bold' : 'text-slate-600'), r.w + '회 — ' + r.qs.length + '문항' + (less ? ' (' + (EP.n - r.qs.length) + '문항 부족)' : '') + (EA.subj === 'en' ? ' · ' + EP_SEC.map(s => s + ' ' + r.qs.filter(q => q.sec === s).length).join(' · ') : '')));
+    if (r.w === EP_R) { const g = P.rows.filter(x => x.L === r.L && x.qs.length), rd = epRounds('exam', g.map(x => [x.w, epBook(x.L) + ' ' + x.L.name + ' ' + x.w + '회', x.qs]), () => { renderExamAdmin(); }); rd.classList.add('hidden'); box.append(btn('📖 문제 보기·풀기', B2 + ' mt-1', async () => rd.classList.toggle('hidden')), rd); }
     if (r.lack && !less) box.append(h('div', 'text-[11px] text-amber-600 font-bold pl-4', '주제 찾기 ' + r.lack + '문항이 모자라 다른 유형으로 채웠습니다.'));
   });
   if (P.bad.length) box.append(h('div', 'text-[11px] text-amber-600 font-bold mt-2', '이 과목 문제가 없는 자료: ' + P.bad.slice(0, 8).join(', ') + (P.bad.length > 8 ? ' 외 ' + (P.bad.length - 8) + '개' : '')));
   if (short) box.append(h('div', 'text-xs text-rose-600 font-bold mt-2', short + '회는 문제가 부족합니다. 이대로 만들거나, 그 과에 학습앱을 더 올린 뒤 다시 만들어 주세요.'));
   const row = h('div', 'flex gap-2 mt-3'); row.append(btn('🎲 다시 뽑기', B2, async () => epPrepare()));
-  if (P.rows.some(r => r.qs.length)) row.append(btn('✅ 학생에게 열기', B1, async () => epIssue(P)));
+  if (P.rows.some(r => r.qs.length)) row.append(btn(S.me.role === 'super' ? '✅ 만들고 지점에 공유' : '✅ 학생에게 열기', B1, async () => epIssue(P)));
   box.append(row); return box;
+}
+const epBn = ids => ids.map(id => (S.branches.find(b => b.id === id) || {}).academyName || '지점').join(', ');
+/* 평가를 지점에 넣는다(지점마다 따로 저장: 학생은 자기 지점 것만 읽을 수 있음). 이미 있는 과는 건너뛰고, 넣은 회차 수를 돌려준다 */
+async function epCopyTo(bid, docs) {
+  const have = new Set((await db.collection('hw').where('branchId', '==', bid).get()).docs.map(d => d.data()).filter(w => w.planId).map(epSet)), now = Date.now(); let n = 0;
+  const add = docs.map(({ id, tch, ...d }) => { /* 학생을 골라 낸 평가는 다른 지점에 그 학생이 없으므로 같은 학년 전체로 */ const far = d.branchId !== bid && /^student/.test((d.target || {}).type || ''), tg = far ? { type: 'grade', grade: '고' + d.planG } : d.target; return { ...d, branchId: bid, createdAt: now, target: tg, targetKey: far ? evTargetKey(tg) : d.targetKey }; }).filter(d => !have.has(epSet(d)));
+  for (let i = 0; i < add.length; i += 5) { toast(epBn([bid]) + ' 저장 중... ' + Math.min(i + 5, add.length) + ' / ' + add.length); const b = db.batch(); add.slice(i, i + 5).forEach(d => { b.set(db.collection('hw').doc(), d); n++; }); await b.commit(); }
+  toast(''); return n;
+}
+/* 지점 공유: sets = 과별 묶음 여러 개. 체크한 지점에 넣고, 체크를 푼 지점에서는 지운다 */
+const epSame = w => [w.planL, w.subj, w.planS || ''].join('|');
+async function epShareBranch(label, sets) {
+  toast('공유한 지점을 확인하는 중...'); const at = {}, keys = sets.map(s => epSame(s[0]));
+  for (const b of S.branches) at[b.id] = (await db.collection('hw').where('branchId', '==', b.id).get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(w => w.planId && keys.includes(epSame(w))); toast('');
+  const full = S.branches.filter(b => keys.every(k => at[b.id].some(w => epSame(w) === k))).map(b => b.id), pick = await shareDialog(label + ' 공유 지점', full, '저장'); if (!pick) return;
+  if (!pick.length) return alert('지점을 한 개 이상 남겨 두세요. 모두 없애려면 "삭제"를 누르세요.');
+  const add = pick.filter(b => !full.includes(b)), cut = full.filter(b => !pick.includes(b)); if (!add.length && !cut.length) return;
+  if (cut.length && !confirm(epBn(cut) + '에서 공유를 끊을까요?\n그 지점 학생 화면에서 ' + label + '이(가) 사라지고, 선생님 화면에서도 점수를 볼 수 없습니다.')) return;
+  let n = 0; for (const b of add) n += await epCopyTo(b, sets.flat());
+  for (const b of cut) for (const w of at[b]) await db.collection('hw').doc(w.id).delete();
+  alert('저장했습니다.' + (add.length ? '\n공유: ' + epBn(add) + ' (' + n + '회)' : '') + (cut.length ? '\n공유 끊음: ' + epBn(cut) : '')); await renderExamAdmin();
+}
+/* 선생님(강사) 공유: 지금 고른 지점의 강사 중에서. 고른 강사만 문제·정답과 학생 점수를 본다 */
+async function epShareTeacher(label, sets) {
+  toast('선생님 목록을 불러오는 중...'); const us = (await db.collection('users').where('branchId', '==', EA.bid).where('role', '==', 'teacher').get()).docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko')); toast('');
+  if (!us.length) return alert('이 지점에 등록된 선생님(강사) 계정이 없습니다.\n"학원관리"에서 강사 계정을 먼저 만들어 주세요.');
+  const ws = sets.flat(), pick = await new Promise(res => {
+    const { bx, close, ov } = pdfOverlay('👔 ' + label + ' · 선생님 공유'), on = new Map(); ov.onclick = null;
+    bx.append(h('p', 'text-xs text-slate-500 mb-2', '체크한 선생님만 문제·정답과 학생 점수를 볼 수 있습니다.'));
+    const mk = (nm, cls, ck) => { const l = h('label', 'flex items-center gap-2 py-2 text-sm font-bold ' + cls), c = h('input'); c.type = 'checkbox'; c.checked = ck; l.append(c, document.createTextNode(nm)); bx.append(l); return c; };
+    const all = mk('전체 선택', 'text-indigo-700 border-b border-slate-200', false); us.forEach(u => on.set(u.id, mk(u.name || u.loginId || '선생님', 'text-slate-700', ws.every(w => (w.tch || []).includes(u.id))))); all.onchange = () => on.forEach(c => { c.checked = all.checked; });
+    const r = h('div', 'flex gap-2 pt-3'), end = x => { close(); res(x); }; r.append(btn('저장', B1, async () => end([...on].filter(([, c]) => c.checked).map(([id]) => id))), btn('취소', B2, async () => end(null))); bx.append(r);
+  }); if (!pick) return;
+  for (let i = 0; i < ws.length; i += 400) { const b = db.batch(); ws.slice(i, i + 400).forEach(w => b.update(db.collection('hw').doc(w.id), { tch: pick })); await b.commit(); }
+  alert(pick.length ? '공유했습니다: ' + us.filter(u => pick.includes(u.id)).map(u => u.name).join(', ') : '선생님 공유를 모두 끊었습니다.'); await renderExamAdmin();
+}
+/* 관리자·선생님: 문제와 정답 보기 */
+function epLook(title, qs) {
+  const { bx, close } = pdfOverlay('📖 ' + title), cb = () => btn('✕ 닫기', B2, async () => close()); bx.append(cb()); let sec = null;
+  qs.forEach((q, i) => {
+    if (q.sec && q.sec !== sec) { sec = q.sec; bx.append(h('div', 'text-sm font-black text-indigo-700 mt-4 mb-1', sec)); }
+    const c = h('div', 'p-3 mb-2 rounded-xl border border-slate-200 bg-slate-50 text-sm'); c.append(h('div', 'font-bold text-slate-800 whitespace-pre-wrap', (i + 1) + '. ' + String(q.title || '').replace(/^\d+\.\s*/, '')));
+    if (q.psg) q.psg.paras.forEach(x => c.append(h('p', 'my-1 p-2 bg-amber-50 rounded-lg whitespace-pre-wrap', x)));
+    if (q.ctx) c.append(h('div', 'text-xs text-slate-500 mt-1 whitespace-pre-wrap', q.ctx));
+    if (q.box && q.box.items) q.box.items.forEach(x => c.append(h('div', 'text-xs', Array.isArray(x) ? x.join(' ') : String(x))));
+    [q.fig, ...q.parts.map(p => p.fig)].filter(Boolean).forEach(src => { const im = h('img', 'max-w-full max-h-48 my-1'); im.src = src; c.append(im); });
+    q.parts.forEach(p => { if (p.q || p.label) c.append(h('div', 'font-medium mt-1 whitespace-pre-wrap', (p.label ? p.label + ' ' : '') + (p.q || ''))); p.opts.forEach((o, k) => c.append(h('div', 'py-0.5 ' + (k === p.ans ? 'text-emerald-700 font-bold' : 'text-slate-600'), CN5[k] + ' ' + o + (k === p.ans ? '  ✔ 정답' : '')))); });
+    if (q.exp) c.append(h('div', 'text-xs text-slate-600 mt-1 whitespace-pre-wrap', '해설: ' + q.exp)); bx.append(c);
+  }); bx.append(cb()); evMath(bx);
+}
+/* 관리자·선생님: 학생 화면과 똑같이 풀어 보기. 평가 시간과 상관없이 되고 점수·오답은 저장하지 않는다 */
+function epTry(view, title, qs, back) { const v = $('view-' + view); window.scrollTo(0, 0); evRun(v, { title: '[연습] ' + title, qs: epReshuffle(qs), sections: !!(qs[0] || {}).sec, instant: false, exitText: '돌아가기', onExit: back }); v.append(btn('✕ 그만 풀고 돌아가기', B2 + ' mt-3', async () => back())); }
+/* 회차 줄: 1회 [문제·정답] [풀어보기] */
+function epRounds(view, list, back) { const d = h('div', 'mt-2 space-y-1'); list.forEach(([w, title, qs]) => { const r = h('div', 'flex items-center gap-2 text-xs font-bold text-slate-700'); r.append(h('span', 'min-w-[2.5rem]', w + '회'), btn('📖 문제·정답', B2, async () => epLook(title, qs)), btn('✏️ 풀어보기', B2, async () => epTry(view, title, qs, back))); d.append(r); }); return d; }
+/* 선생님(강사) 화면: 나에게 공유된 과별 주간평가 */
+async function epTeacher(v) {
+  toast('불러오는 중...'); const bid = S.me.branchId, [hs, us, ds] = await Promise.all([db.collection('hw').where('branchId', '==', bid).get(), db.collection('users').where('branchId', '==', bid).where('role', '==', 'student').get(), db.collection('hwdone').where('branchId', '==', bid).get()]); toast('');
+  const ws = hs.docs.map(d => ({ id: d.id, ...d.data() })).filter(w => w.planId && (w.tch || []).includes(S.me.uid)), dm = {}; ds.docs.forEach(d => { dm[d.id] = d.data(); });
+  if (!ws.length) return v.append(h('div', 'text-center py-10 text-slate-400 text-sm font-medium', '아직 공유받은 주간평가가 없습니다. 원장님께 공유를 부탁하세요.'));
+  epCards(v, ws, dm, us.docs.map(d => ({ id: d.id, name: d.data().name, grade: d.data().grade || '' })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko')), 'weekly', () => { renderEval('weekly'); });
 }
 async function epIssue(P) {
   const list = P.rows.filter(r => r.qs.length), planId = 'p' + Date.now(), now = Date.now();
   const docs = list.map(r => { const bk = epBook(r.L); return { branchId: EA.bid, kind: 'exam', examKind: 'weekly', subj: EA.subj, title: EP_SCH[r.sch].hs + ' ' + r.g + '학년 ' + (EV_SUBJ[EA.subj] || '') + ' ' + (bk ? bk + ' ' : '') + r.L.name + ' 주간평가 ' + r.w + '회', target: P.t, targetKey: P.key, scopeKey: EA.folder + '/' + r.L.id, folderName: r.L.name, createdAt: now, planId, planL: r.L.id, planS: r.sch, planG: r.g, planName: r.L.name, planBook: bk, planO: P.rows.indexOf(r), planW: r.w, qs: r.qs, keys: r.qs.map(q => q.key) }; });
   if (docs.some(d => JSON.stringify(d).length > 900000)) return alert('그림이 많아 저장할 수 없는 회차가 있습니다. 문항 수를 줄여 주세요.');
-  if (!confirm(tgtText(P.t) + '에게 ' + (EV_SUBJ[EA.subj] || '') + ' 주간평가 ' + docs.length + '회분을 엽니다.\n학생은 정한 평가 시간에만 풀 수 있습니다.\n(' + epRule() + ')')) return;
-  for (let i = 0; i < docs.length; i += 5) { toast('만드는 중... ' + Math.min(i + 5, docs.length) + ' / ' + docs.length); const b = db.batch(); docs.slice(i, i + 5).forEach(d => b.set(db.collection('hw').doc(), d)); await b.commit(); }
-  EA.prep = null; toast('만들었습니다.'); setTimeout(() => toast(''), 1500); await renderExamAdmin();
+  const sup = S.me.role === 'super'; let bids = [EA.bid];
+  if (sup) { bids = await shareDialog('주간평가 ' + docs.length + '회분을 공유할 지점', [EA.bid], '만들고 공유'); if (!bids) return; if (!bids.length) return alert('지점을 한 개 이상 고르세요.'); }
+  if (!confirm((sup ? epBn(bids) + '의 ' : '') + tgtText(P.t) + '에게 ' + (EV_SUBJ[EA.subj] || '') + ' 주간평가 ' + docs.length + '회분을 엽니다.\n학생은 정한 평가 시간에만 풀 수 있습니다.\n(' + epRule() + ')')) return;
+  let n = 0; for (const b of bids) n += await epCopyTo(b, docs);
+  EA.prep = null; toast(''); alert('만들었습니다. ' + bids.length + '개 지점 · 모두 ' + n + '회' + (n < bids.length * docs.length ? '\n이미 있는 과는 건너뛰었습니다.' : '')); await renderExamAdmin();
 }
 const epSets = ws => { const m = new Map(); ws.slice().sort((a, b) => a.createdAt - b.createdAt || a.planO - b.planO).forEach(w => { const k = epSet(w); if (!m.has(k)) m.set(k, []); m.get(k).push(w); }); return [...m.values()]; };
 /* ----- 주간평가 보는 날: 기본은 매주 금요일 09:00~22:00. 휴일이면 그 전날(그날도 휴일이면 하루씩 더 앞, 월요일까지) -----
@@ -3006,18 +3070,27 @@ function epStuList(v, ws, done) {
   });
 }
 /* 선생님: 과별 5회분 현황 (학생마다 회차별 점수) */
-function epAdmin(v, ws, dm) {
-  let hs = null; const at = s => { const i = EP_HS.indexOf(s[0].planS); return i < 0 ? 9 : i; };
-  epSets(ws).map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).forEach(([k, , s]) => {
-    if (k !== hs) { hs = k; if (k < 9) v.append(h('div', 'text-sm font-bold text-indigo-700 mt-3 mb-2', '🏫 ' + EP_SCH[EP_HS[k]].hs)); }
-    const a = s[0], tg = EA.roster.filter(r => tgtApplies(a.target, { uid: r.id, grade: r.grade })), sc = (w, r) => { const x = dm[w.id + '_' + r.id]; return x && x.examDone ? epTries(x).join('→') : null; };
-    const c = h('div', 'p-4 bg-slate-50 border border-slate-200 rounded-xl mb-2'), det = h('div', 'hidden mt-2 text-xs text-slate-600'), row = h('div', 'flex gap-2 mt-2');
-    c.append(h('div', 'font-bold text-slate-800 text-sm', '📚 ' + (a.planBook ? a.planBook + ' ' : '') + a.planName + ' 주간평가 ' + s.length + '회분'), h('div', 'text-[11px] text-slate-400 mt-0.5', a.planG + '학년 ' + (EV_SUBJ[a.subj] || '') + ' · ' + tgtText(a.target) + ' · ' + s.map(w => w.planW + '회 ' + tg.filter(r => sc(w, r) != null).length + '명').join(' · ')));
+const epAdmin = (v, ws, dm) => epCards(v, ws, dm, EA.roster, 'exam', () => { renderExamAdmin(); });
+function epCards(v, ws, dm, roster, view, back) {
+  let hs = null; const adm = view === 'exam', sup = S.me.role === 'super', V = 'bg-violet-100 hover:bg-violet-200 text-violet-700 text-xs px-2.5 py-2 rounded-xl font-bold', at = s => { const i = EP_HS.indexOf(s[0].planS); return i < 0 ? 9 : i; };
+  const all = epSets(ws).map((s, i) => [at(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  all.forEach(([k, , s]) => {
+    if (k !== hs) {
+      hs = k; const nm = k < 9 ? EP_SCH[EP_HS[k]].hs : '그 밖', mine = all.filter(x => x[0] === k).map(x => x[2]), r = h('div', 'flex flex-wrap items-center gap-2 mt-4 mb-2'); r.append(h('span', 'text-sm font-bold text-indigo-700', '🏫 ' + nm + ' (' + mine.length + '개 과)'));
+      if (adm && sup) r.append(btn('🔗 ' + nm + ' 전체 지점 공유', V, async () => epShareBranch(nm + ' 주간평가 전체', mine)));
+      if (adm) r.append(btn('👔 ' + nm + ' 전체 선생님 공유', V, async () => epShareTeacher(nm + ' 주간평가 전체', mine))); v.append(r);
+    }
+    const a = s[0], nm = (a.planBook ? a.planBook + ' ' : '') + a.planName, tg = roster.filter(r => tgtApplies(a.target, { uid: r.id, grade: r.grade })), sc = (w, r) => { const x = dm[w.id + '_' + r.id]; return x && x.examDone ? epTries(x).join('→') : null; }, tn = (a.tch || []).length;
+    const c = h('div', 'p-4 bg-slate-50 border border-slate-200 rounded-xl mb-2'), det = h('div', 'hidden mt-2 text-xs text-slate-600'), rd = epRounds(view, s.map(w => [w.planW, w.title, w.qs || []]), back), row = h('div', 'flex flex-wrap gap-2 mt-2'); rd.classList.add('hidden');
+    c.append(h('div', 'font-bold text-slate-800 text-sm', '📚 ' + nm + ' 주간평가 ' + s.length + '회분'), h('div', 'text-[11px] text-slate-400 mt-0.5', a.planG + '학년 ' + (EV_SUBJ[a.subj] || '') + ' · ' + tgtText(a.target) + ' · ' + s.map(w => w.planW + '회 ' + tg.filter(r => sc(w, r) != null).length + '명').join(' · ') + (adm ? ' · 선생님 ' + (tn ? tn + '명 공유' : '미공유') : '')));
+    if (!tg.length) det.append(h('div', '', '대상 학생이 없습니다.'));
     tg.forEach(r => det.append(h('div', 'py-0.5', r.name + ' — ' + s.map(w => w.planW + '회 ' + (sc(w, r) == null ? '-' : sc(w, r) + '점')).join(' · '))));
-    row.append(btn('결과 보기', B2, async () => det.classList.toggle('hidden')), btn('삭제', 'bg-white border border-rose-300 text-rose-600 text-xs px-2.5 py-2 rounded-xl font-bold', async () => {
-      if (!confirm(a.planName + ' 주간평가 ' + s.length + '회분을 모두 삭제할까요?\n삭제하면 학생 화면에서도 사라집니다.')) return;
+    row.append(btn('📖 문제 보기·풀기', B1, async () => rd.classList.toggle('hidden')), btn('결과 보기', B2, async () => det.classList.toggle('hidden')));
+    if (adm && sup) row.append(btn('🔗 지점 공유', V, async () => epShareBranch(nm + ' 주간평가', [s])));
+    if (adm) row.append(btn('👔 선생님 공유', V, async () => epShareTeacher(nm + ' 주간평가', [s])), btn('삭제', 'bg-white border border-rose-300 text-rose-600 text-xs px-2.5 py-2 rounded-xl font-bold', async () => {
+      if (!confirm((sup ? epBn([EA.bid]) + '에서 ' : '') + nm + ' 주간평가 ' + s.length + '회분을 모두 삭제할까요?\n삭제하면 이 지점 학생 화면에서도 사라집니다.')) return;
       for (const w of s) await db.collection('hw').doc(w.id).delete(); await renderExamAdmin();
-    })); c.append(row, det); v.append(c);
+    })); c.append(row, rd, det); v.append(c);
   });
 }
 
