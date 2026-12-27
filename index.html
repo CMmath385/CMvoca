@@ -3033,7 +3033,7 @@ async function epPlanUnitPools(r, top) {
 function epPlanSplit(pool, n) {
   const R = [...Array(EP_R)].map(() => ({ qs: [], at: new Set(), im: new Set(), gr: new Set(), size: 0, rep: 0 })), use = new Map(), ord = new Map(pool.map((q, i) => [q, i]));
   const put = (x, q, uniq) => {
-    if (x.qs.length >= n || x.at.has(q.key) || (uniq && x.gr.has(epGroup(q)))) return false; const im = [q.fig, ...(q.figs || []), ...q.parts.map(p => p.fig)].filter(s => s && !x.im.has(s)), sz = JSON.stringify({ ...q, fig: '', figs: 0, parts: q.parts.map(p => ({ ...p, fig: '' })) }).length + im.reduce((a, s) => a + s.length, 0); if (x.size + sz > 780000) return false;
+    if (x.qs.length >= n || x.at.has(q.key) || (uniq && x.gr.has(epGroup(q)))) return false; const im = [q.fig, ...(q.figs || []), ...q.parts.map(p => p.fig)].filter(s => s && !x.im.has(s)), sz = JSON.stringify({ ...q, fig: '', figs: 0, parts: q.parts.map(p => ({ ...p, fig: '' })) }).length + im.reduce((a, s) => a + s.length, 0); if (x.size + sz > (im.length ? 680000 : 780000)) return false; // 새 그림이 드는 문제는 조금 일찍 멈춰, 나머지를 글 문제로 30문항까지 채운다
     x.qs.push(q); x.at.add(q.key); x.gr.add(epGroup(q)); im.forEach(s => x.im.add(s)); x.size += sz; use.set(q, (use.get(q) || 0) + 1); return true;
   };
   const deal = (l, uniq) => { const sl = l.filter(q => !use.has(q)); let k = 0; sl.forEach(q => { for (let t = 0; t < EP_R; t++) { const x = R[(k + t) % EP_R]; if (put(x, q, uniq)) { k = (k + t + 1) % EP_R; return; } } }); };
@@ -3050,7 +3050,7 @@ async function epPlanMake(r) {
     if (have.has(epSet({ planL: u.L.id, subj: EA.subj, targetKey: key, planS: r.s }))) return bad.push(u.L.name + ': 이미 만들어 둠'); if (u.pool.length < 30) return bad.push(u.L.name + ': 문제가 ' + u.pool.length + '개뿐이라 뺌');
     epPlanSplit(u.pool, EP.n).forEach((x, i) => rows.push({ L: u.L, sch: r.s, g: r.g, w: i + 1, qs: x.qs, lack: 0, rep: x.rep, total: u.pool.length }));
   });
-  if (!rows.length) return alert('만들 단원이 없습니다.\n' + bad.join('\n')); EA.prep = { plan: true, rows, bad, t, key }; await renderExamAdmin();
+  if (!rows.length) return alert('만들 단원이 없습니다.\n' + bad.join('\n')); EA.prep = { plan: true, rows, bad, t, key, again: r }; await renderExamAdmin();
 }
 function epPlanBox() {
   const d = h('details', 'mt-3 p-3 bg-white border border-slate-200 rounded-xl'), sm = h('summary', 'text-sm font-bold text-slate-700 cursor-pointer', '🗂️ 학교·학년·과목 계획표'); d.append(sm); d.open = !!EA.planOpen; d.ontoggle = () => { EA.planOpen = d.open; };
@@ -3145,7 +3145,7 @@ function epPreview(P) {
   });
   if (P.bad.length) box.append(h('div', 'text-[11px] text-amber-600 font-bold mt-2', '이 과목 문제가 없는 자료: ' + P.bad.slice(0, 8).join(', ') + (P.bad.length > 8 ? ' 외 ' + (P.bad.length - 8) + '개' : '')));
   if (short) box.append(h('div', 'text-xs text-rose-600 font-bold mt-2', short + '회는 문제가 부족합니다. 이대로 만들거나, 그 과에 학습앱을 더 올린 뒤 다시 만들어 주세요.'));
-  const row = h('div', 'flex gap-2 mt-3'); row.append(btn('🎲 다시 뽑기', B2, async () => epPrepare()));
+  const row = h('div', 'flex gap-2 mt-3'); row.append(btn('🎲 다시 뽑기', B2, async () => P.again ? epPlanMake(P.again) : epPrepare()));
   if (P.rows.some(r => r.qs.length)) row.append(btn(S.me.role === 'super' ? '✅ 만들고 지점에 공유' : '✅ 학생에게 열기', B1, async () => epIssue(P)));
   box.append(row); return box;
 }
