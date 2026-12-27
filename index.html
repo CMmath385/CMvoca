@@ -1990,6 +1990,12 @@ function evBuild(id, name, html) {
         out.push({ key: id + '#f' + i, itemId: id, subj: 'en', kind: 'wd', title: '빈칸에 알맞은 단어는?', ctx: w.fill.ko || '', parts: [{ q: String(w.fill.s).replace(/_{2,}/, '_____'), opts, ans: opts.indexOf(w.fill.a) }] });
       }
     });
+    /* 어람중 기출 유형: 다섯 단어 중 우리말 뜻이 알맞지 않은 것 (틀린 뜻은 다른 단어의 뜻) */
+    const VW = V.words.map((w, i) => ({ en: evTxt(w.en), ko: evTxt(w.ko), i })).filter(w => w.en && w.ko);
+    for (let a = 0; a + 5 <= VW.length; a += 5) {
+      const W = VW.slice(a, a + 5), r = (a / 5 * 2 + 1) % 5, bad = VW.find((x, k) => (k < a || k >= a + 5) && !W.some(y => evClash(y.ko, x.ko) || y.ko === x.ko)); if (!bad) continue;
+      out.push({ key: id + '#v' + a, itemId: id, subj: 'en', kind: 'w5', x: true, sch: 'er', near: W.map(w => id + '#w' + w.i).concat(W.map(w => id + '#f' + w.i)), title: '단어와 우리말 뜻이 알맞게 짝지어지지 않은 것은?', exp: W[r].en + ': ' + W[r].ko, parts: [{ q: '', opts: W.map((w, k) => w.en + ' — ' + (k === r ? bad.ko : w.ko)), ans: r }] });
+    }
     return out;
   }
   /* 내신대비 앱(DATA=[{kind,passage,stem,choices,a}]): 주제·어법·어휘 문항만. 과별 5회분에서만 쓴다(x) */
@@ -1997,10 +2003,10 @@ function evBuild(id, name, html) {
   if (Array.isArray(DX) && DX.some(q => q && q.stem && Array.isArray(q.choices))) {
     DX.forEach((q, i) => {
       if (!q || !q.stem || !Array.isArray(q.choices) || q.choices.length < 3 || !Number.isInteger(q.a) || q.a < 0 || q.a >= q.choices.length) return;
-      const nm = String(q.kind || '') + ' ' + q.stem, kind = /주제|제목|요지|주장/.test(nm) ? 'tp' : /어법/.test(nm) ? 'gp' : /어휘|낱말/.test(nm) ? 'vp' : ''; if (!kind) return;
+      const nm = String(q.kind || '') + ' ' + q.stem, kind = /주제|제목|요지|주장/.test(nm) ? 'tp' : /어법/.test(nm) ? 'gp' : /어휘|낱말/.test(nm) ? 'vp' : /일치/.test(nm) ? 'ct' : /빈칸/.test(nm) && !/요약/.test(nm) ? 'bl' : ''; if (!kind) return;
       const raw = [].concat(q.passage || []).map(String), paras = raw.map(evTxt).filter(Boolean); if (!paras.length) return;
-      if (kind !== 'tp' && !/[①②③④⑤]|\(A\)|<u\b/.test(raw.join(' '))) return;
-      out.push({ key: id + '#d' + i, itemId: id, subj: 'en', kind, x: true, fix: true, tg: kind === 'tp' ? evTg(/제목/.test(nm) ? '제목' : '요지', paras.join(' ')) : '', title: evTxt(q.stem), exp: evTxt(q.expl), psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras }, parts: [{ q: '', opts: q.choices.map(evTxt), ans: q.a }] });
+      if ((kind === 'gp' || kind === 'vp') && !/[①②③④⑤]|\(A\)|<u\b/.test(raw.join(' '))) return; if (kind === 'bl' && !/_{3,}/.test(paras.join(' '))) return;
+      out.push({ key: id + '#d' + i, itemId: id, subj: 'en', kind, x: true, fix: true, sch: kind === 'ct' || kind === 'bl' ? 'er' : '', tg: kind === 'ct' ? evTg(/불일치|않는|않은/.test(nm) ? '불일치' : '일치', paras.join(' ')) : kind === 'tp' ? evTg(/제목/.test(nm) ? '제목' : '요지', paras.join(' ')) : '', title: evTxt(q.stem), exp: evTxt(q.expl), psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras }, parts: [{ q: '', opts: q.choices.map(evTxt), ans: q.a }] });
     });
     return out;
   }
@@ -2088,6 +2094,10 @@ function evTopic(id, SH, out) {
     if (p.ss.length < 4 || p.ss.some(s => !s.en)) return;
     const psg = { title: '다음 글을 읽고 물음에 답하세요', src: '', paras: [p.ss.map(s => s.en).join(' ')] }, others = [...new Set(P.filter((o, j) => j !== i && o.sum && o.sum !== p.sum).map(o => o.sum))];
     if (p.sum && others.length >= 2) { const opts = evShuffle([p.sum, ...evShuffle(others).slice(0, 4)]); out.push({ key: id + '#p' + i + 's', itemId: id, subj: 'en', kind: 'tp', x: true, tg: evTg('요지', psg.paras[0]), title: '다음 글의 주제(요지)로 가장 적절한 것은?', psg, exp: p.sum, parts: [{ q: '', opts, ans: opts.indexOf(p.sum) }] }); }
+    /* 어람중 기출 유형: 본문 내용과 일치하는 것 / 일치하지 않는 것 (T/F 문장으로 만든다. 두 문제에 같은 문장을 쓰지 않는다) */
+    const TF = (((SH[i] || {}).tf) || []).filter(x => x && x.q && typeof x.a === 'boolean').map(x => ({ q: evTxt(x.q), a: x.a, exp: evTxt(x.exp) })), T = TF.filter(x => x.a), F = TF.filter(x => !x.a);
+    const ct = (k, nm, one, four) => { if (!one || four.length < 4) return; const o = four.slice(0, 4); o.splice((i * 2 + k + 1) % 5, 0, one); out.push({ key: id + '#c' + i + 'k' + k, itemId: id, subj: 'en', kind: 'ct', x: true, sch: 'er', tg: evTg(nm, psg.paras[0]), title: k ? '다음 글의 내용과 일치하는 것은?' : '다음 글의 내용과 일치하지 않는 것은?', psg, exp: k ? four.slice(0, 4).map(x => x.exp).filter(Boolean).join('\n') : one.exp, parts: [{ q: '', opts: o.map(x => x.q), ans: o.indexOf(one) }] }); };
+    if (F.length && T.length >= 4) { ct(0, '불일치', F[0], T); ct(1, '일치', T[4], F.slice(1)); } else ct(1, '일치', T[0], F);
     p.flow.forEach((f, j) => {
       const body = p.ss.filter(s => f.nums.includes(s.n)), ds = []; evShuffle([...new Set(P.flatMap((o, k) => k === i ? [] : o.flow.map(y => y.t)).filter(Boolean))]).forEach(x => { if (ds.length < 4 && !evClash(x, f.t) && !ds.some(y => evClash(x, y))) ds.push(x); }); if (!f.t || body.length < 2 || ds.length < 4) return;
       const opts = evShuffle([f.t, ...ds]);
@@ -2104,6 +2114,7 @@ function evErr(id, SH, out) {
       const word = W.map((s, k) => wrong.has(k) ? s.gs.alt[0] : s.gs.ans), opts = cnt ? ['1개', '2개', '3개', '4개', '5개'] : word.slice();
       if (!cnt && new Set(opts).size < 5) opts.forEach((o, k) => { opts[k] = o + ' (' + (k + 1) + '번째 밑줄)'; });
       out.push({ key: id + '#s' + si + 'g' + a, itemId: id, subj: 'en', kind: 'gp', x: true, fix: true, sch: cnt ? 'jg' : '', near: W.map(s => id + '#s' + si + 'n' + s.n + 'gs'), title: cnt ? '다음 글의 [ ]로 표시한 부분 중 어법상 틀린 것의 개수는?' : '다음 글의 [ ]로 표시한 부분 중 어법상 틀린 것은?', psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras: [W.map((s, k) => evBlank(s.gs.s, CN5[k] + '[' + word[k] + ']')).join(' ')] }, exp: W.map((s, k) => wrong.has(k) ? CN5[k] + ' ' + word[k] + ' → ' + s.gs.ans + ': ' + (s.gs.exp || '') : '').filter(Boolean).join('\n'), parts: [{ q: '', opts, ans: cnt ? wrong.size - 1 : r }] });
+      if (cnt) out.push({ key: id + '#s' + si + 'g' + a + 'e', itemId: id, subj: 'en', kind: 'gp', x: true, fix: true, sch: 'er', near: W.map(s => id + '#s' + si + 'n' + s.n + 'gs'), title: '다음 글의 [ ]로 표시한 ⓐ~ⓔ 중 어법상 옳지 않은 것은?', psg: { title: '다음 글을 읽고 물음에 답하세요', src: '', paras: [W.map((s, k) => evBlank(s.gs.s, 'ⓐⓑⓒⓓⓔ'[k] + '[' + (k === r ? s.gs.alt[0] : s.gs.ans) + ']')).join(' ')] }, exp: 'ⓐⓑⓒⓓⓔ'[r] + ' ' + W[r].gs.alt[0] + ' → ' + W[r].gs.ans + ': ' + (W[r].gs.exp || ''), parts: [{ q: '', opts: W.map((s, k) => 'ⓐⓑⓒⓓⓔ'[k] + ' ' + (k === r ? s.gs.alt[0] : s.gs.ans)), ans: r }] });
       if (cnt) { /* 오남고 기출 20번 유형: 틀린 것만을 있는 대로 고르기 */
         const LB = ['ⓐ', 'ⓑ', 'ⓒ', 'ⓓ', 'ⓔ'], nm = a => a.map(k => LB[k]).join(', '), right = [...wrong].sort((x, y) => x - y), sets = [];
         for (let m = 1; m < 32; m++) { const c = [0, 1, 2, 3, 4].filter(k => m >> k & 1); if ((c.length === 2 || c.length === 3) && nm(c) !== nm(right)) sets.push(c); }
@@ -2795,28 +2806,28 @@ const epByOrder = (a, b) => (a.order || 0) - (b.order || 0) || String(a.name).lo
 const epGroup = q => q.key.replace(/#[wf](\d+)$/, '#w$1').replace(/(n[^#]*?)(gs|vf|od|eb|tr)$/, '$1').replace(/(#p\d+)(?:[st]|f\d+)$/, '$1');
 /* 영어 30문항 배치(학교 기출 유형 참고): [어휘, 동사형, 한 문장 어법, 지문형 어법, 주제 찾기]. 문항 수가 다르면 같은 비율 */
 const EP_SCH = { jg: { nm: '진건고형', hs: '진건고', mix: [9, 7, 7, 3, 4], tip: '틀린 것의 개수 고르기' }, on: { nm: '오남고형', hs: '오남고', mix: [9, 6, 6, 4, 5], tip: '틀린 것만을 있는 대로 고르기 · 주제 1문항 더' },
-  /* 중학교: 학교별 유형을 아직 정하지 않아 기본 배치(any = 지문형 어법은 두 유형 모두 사용) */
-  er: { nm: '어람중', hs: '어람중', mid: 1, any: 1, mix: [9, 7, 7, 3, 4], tip: '기본 배치' }, om: { nm: '오남중', hs: '오남중', mid: 1, any: 1, mix: [9, 7, 7, 3, 4], tip: '기본 배치' } };
+  /* 어람중: 기출(중1 2학기 2차, 중2 1차) 유형을 참고. 뒤의 두 칸은 [내용 이해, 우리말 뜻]. 오남중은 유형을 아직 정하지 않아 같은 배치를 쓴다 */
+  er: { nm: '어람중형', hs: '어람중', mid: 1, mix: [6, 4, 5, 4, 4, 5, 2], tip: '옳지 않은 것 고르기 · 내용 일치와 빈칸 5 · 우리말 뜻 2' }, om: { nm: '오남중', hs: '오남중', mid: 1, as: 'er', mix: [6, 4, 5, 4, 4, 5, 2], tip: '기본 배치' } };
 const epSjN = (j, s) => j === 'hi' && (EP_SCH[s] || {}).mid ? '역사' : EV_SUBJ[j];
 /* 교재 → 학교 자동: 천재(조) = 진건고, 능률(민) = 오남고, 폴더 이름에 학교가 있으면 그 학교. 모르면 '' (선생님이 고름) */
-const EP_AUTO = [[/천재.*조/, 'jg'], [/능률.*민/, 'on']];
+const EP_AUTO = [[/천재.*조/, 'jg'], [/능률.*민/, 'on'], [/이상기|소영순/, 'er']];
 const epNames = L => { const a = []; let c = L, n = 0; while (c && n++ < 20) { a.push(c.name); c = c.parentId ? EA.items.find(i => i.id === c.parentId) : null; } return a; };
 /* 학년 자동: 폴더 이름의 고1·1학년 → 없으면 과목 이름(공통·통합·한국사 = 1학년, 영어I·대수 = 2학년). 모르면 0 */
 function epGradeOf(L) { if (EP.g) return EP.g; const a = epNames(L); for (const x of a) { const m = /[중고]\s*([123])(?!\d)|([123])\s*학년/.exec(x); if (m) return +(m[1] || m[2]); } const s = a.join(' '); return /공통|통합|한국사/.test(s) ? 1 : /영어\s*(I|Ⅰ|Ⅱ)|대수/.test(s) ? 2 : 0; }
 function epSchOf(L) { if (EP.sch !== 'auto') return EP.sch; for (const x of epNames(L)) { if (/오남고/.test(x)) return 'on'; if (/진건고/.test(x)) return 'jg'; if (/어람중/.test(x)) return 'er'; if (/오남중/.test(x)) return 'om'; const r = EA.subj === 'en' && EP_AUTO.find(y => y[0].test(x)); if (r) return r[1]; } return ''; }
 /* 교재 폴더를 고르면 그 안의 과로 펼친다 (과 폴더: 바로 안에 학습앱이 있는 폴더) */
 const epLessons = f => { const k = evKids(f.id); if (k.some(i => i.htmlPage)) return [f]; const sub = k.filter(i => i.type === 'folder').sort(epByOrder); return sub.length ? sub.flatMap(epLessons) : [f]; };
-const epMix = () => [['어휘', ['wd', 'vp']], ['동사형', ['vf']], ['어법', ['gs']], ['어법', ['gp']], ['주제 찾기', ['tp']]].map((m, i) => [m[0], EP_SCH[EP.cur].mix[i], m[1]]),
+const epMix = () => [['어휘', ['wd', 'vp']], ['동사형', ['vf']], ['어법', ['gs']], ['어법', ['gp']], ['주제 찾기', ['tp']], ['내용 이해', ['ct', 'bl']], ['어휘', ['w5']]].map((m, i) => [m[0], EP_SCH[EP.cur].mix[i] || 0, m[1]]),
   EP_FILL = [['wd', '어휘'], ['vf', '동사형'], ['gs', '어법'], ['eb', '어휘'], ['od', '어법'], ['tr', '주제 찾기']];
-const EP_SEC = ['어휘', '동사형', '어법', '주제 찾기'];
+const EP_SEC = ['어휘', '동사형', '어법', '내용 이해', '주제 찾기'];
 const epTries = d => !d ? [] : Array.isArray(d.tries) && d.tries.length ? d.tries : d.examDone ? [d.score] : [];
 /* 다시 풀 때 보기 자리를 외워서 풀지 않게 섞는다. 번호가 뜻을 가진 문제(fix)는 그대로 */
 const epReshuffle = qs => qs.map(q => q.fix ? q : { ...q, parts: q.parts.map(p => { const o = evShuffle(p.opts.map((t, i) => ({ t, ok: i === p.ans }))); return { ...p, opts: o.map(x => x.t), ans: o.findIndex(x => x.ok) }; }) });
 function epPickEn(now, past, used, n) {
-  const EP_MIX = epMix(), ok = q => !q.sch || EP_SCH[EP.cur].any || q.sch === EP.cur; now = now.filter(ok); past = past.filter(ok);
+  const EP_MIX = epMix(), ok = q => !q.sch || q.sch === (EP_SCH[EP.cur].as || EP.cur); now = now.filter(ok); past = past.filter(ok);
   const got = [], sum = EP_MIX.reduce((a, m) => a + m[1], 0), quota = EP_MIX.map(m => Math.floor(m[1] / sum * n)); for (let i = 0, r = n - quota.reduce((a, b) => a + b, 0); i < r; i++) quota[i % quota.length]++;
   const ban = new Set(), free = (l, ks) => l.filter(q => ks.includes(q.kind) && !ban.has(q.key));
-  const add = (k, ks, sec) => { if (k <= 0) return 0; const qs = epPick(free(now, ks), free(past, ks), used, k, got); qs.forEach(q => got.push({ ...q, sec, tag: sec })); return qs.length; };
+  const add = (k, ks, sec) => { if (k <= 0) return 0; const qs = epPick(free(now, ks), free(past, ks), used, k, got); qs.forEach(q => { got.push({ ...q, sec, tag: sec }); (q.near || []).forEach(x => ban.add(x)); }); return qs.length; };
   let topic = 0;
   /* 지문형 어법은 하나씩: 한 문장 어법이 2문항 넘게 줄어들면 그만 뽑는다 (첫 지문은 꼭 넣음) */
   const room = b => Math.min(quota[2], now.concat(past).filter(q => q.kind === 'gs' && !used.has(q.key) && !b.has(q.key)).length);
@@ -2825,7 +2836,7 @@ function epPickEn(now, past, used, n) {
     const [q] = epPick(list(now), list(past), used, 1); if (!q) break;
     (q.near || []).forEach(x => ban.add(x)); got.push({ ...q, sec: '어법', tag: '어법' });
   }
-  [4, 0, 1, 2].forEach(i => { const [sec, , ks] = EP_MIX[i], c = add(quota[i], ks, sec); if (i === 4) topic = c; });
+  [6, 5, 4, 0, 1, 2].forEach(i => { const [sec, , ks] = EP_MIX[i], c = add(quota[i], ks, sec); if (i === 4) topic = c; });
   const lack = quota[4] - topic; for (const [k, sec] of EP_FILL) add(Math.min(n - got.length, k === 'eb' || k === 'od' || k === 'tr' ? n : 3), [k], sec);
   for (const [k, sec] of EP_FILL) add(n - got.length, [k], sec);
   const ord = q => EP_SEC.indexOf(q.sec) * 10 + (q.psg ? 5 : 0);
@@ -2836,7 +2847,7 @@ function epForm() {
   b.append(h('div', 'text-sm font-bold text-indigo-700', '📚 과별 주간평가 5회분 자동 만들기'), h('div', 'text-[11px] text-slate-500 mt-1 mb-2', '위에서 고른 과마다 1회~5회를 한꺼번에 만들어 둡니다. 학생은 "주간평가"에서 학교 → 학년 → 과목 → 과 → 회차를 골라, 정한 평가일과 시간에만 풉니다. 과나 교재를 여러 개 체크해도 됩니다. (교재를 고르면 안의 모든 과 · 4과 = 20회)'));
   n.setAttribute('aria-label', '회당 문항 수'); [20, 25, 30, 35, 40].forEach(x => { const o = h('option', '', '회당 ' + x + '문항'); o.value = x; n.append(o); }); n.value = EP.n; n.onchange = () => { EP.n = +n.value; EA.prep = null; };
   const sc = h('select', 'p-2 border border-slate-300 rounded-xl text-xs font-bold bg-white'); sc.setAttribute('aria-label', '학교 시험 유형'); [['auto', { nm: '학교 자동' }]].concat(Object.entries(EP_SCH)).forEach(([k, x]) => { const o = h('option', '', x.nm); o.value = k; sc.append(o); }); sc.value = EP.sch; sc.onchange = () => { EP.sch = sc.value; EA.prep = null; tip(); };
-  const tp = h('div', 'text-[11px] text-slate-500 mt-2'), tip = () => { if (EP.sch === 'auto') { tp.textContent = '자동: 천재(조) → 진건고 · 능률(민) → 오남고 · 그 밖의 교재는 학교를 직접 고르세요'; return; } const m = EP_SCH[EP.sch].mix; tp.textContent = EP_SCH[EP.sch].nm + ' 30문항: 어휘 ' + m[0] + ' · 동사형 ' + m[1] + ' · 어법 ' + (m[2] + m[3]) + ' · 주제 찾기 ' + m[4] + ' (어법: ' + EP_SCH[EP.sch].tip + ')'; };
+  const tp = h('div', 'text-[11px] text-slate-500 mt-2'), tip = () => { if (EP.sch === 'auto') { tp.textContent = '자동: 천재(조) → 진건고 · 능률(민) → 오남고 · 천재(이상기·소영순) → 어람중 · 그 밖의 교재는 학교를 직접 고르세요'; return; } const m = EP_SCH[EP.sch].mix; tp.textContent = EP_SCH[EP.sch].nm + ' 30문항: 어휘 ' + m[0] + ' · 동사형 ' + m[1] + ' · 어법 ' + (m[2] + m[3]) + ' · 주제 찾기 ' + m[4] + (m[5] ? ' · 내용 이해 ' + m[5] + ' · 우리말 뜻 ' + m[6] : '') + ' (어법: ' + EP_SCH[EP.sch].tip + ')'; };
   const gr = h('select', 'p-2 border border-slate-300 rounded-xl text-xs font-bold bg-white'); gr.setAttribute('aria-label', '학년'); [[0, '학년 자동'], [1, '1학년'], [2, '2학년'], [3, '3학년']].forEach(([k, x]) => { const o = h('option', '', x); o.value = k; gr.append(o); }); gr.value = EP.g; gr.onchange = () => { EP.g = +gr.value; EA.prep = null; };
   row.append(sc, gr); if (EA.subj === 'en') tip();
   row.append(n, btn('📚 5회분 만들어 보기', B1, async () => epPrepare())); b.append(row); if (EA.subj === 'en') b.append(tp); return b;
@@ -2888,9 +2899,9 @@ async function epPrepare() {
       let qs = []; try { qs = (await evPoolOf(it.id, it.name)).filter(q => q.subj === EA.subj); } catch (_) {}
       if (!qs.length) { bad.push(L.name + ' · ' + it.name); continue; }
       /* 영어는 단어·문법 앱마다 본문 순서대로 5등분, 다른 과목은 과 전체를 단원 순서대로 5등분 */
-      const pos = l => { const gs = [...new Set(l.map(epGroup))]; return new Map(gs.map((g, i) => [g, i / gs.length])); }, at = pos(qs.filter(q => !q.near && q.kind !== 'tp')), atT = pos(qs.filter(q => q.kind === 'tp'));
+      const own = q => ['tp', 'ct', 'bl'].includes(q.kind), pos = l => { const gs = [...new Set(l.map(epGroup))]; return new Map(gs.map((g, i) => [g, i / gs.length])); }, at = pos(qs.filter(q => !q.near && !own(q))), atK = { tp: pos(qs.filter(q => q.kind === 'tp')), ct: pos(qs.filter(q => q.kind === 'ct')), bl: pos(qs.filter(q => q.kind === 'bl')) };
       /* 지문형 어법은 마지막 문장의 자리로 회차를 정해, 뒤 본문이 앞 회차에 나오지 않게 한다 */
-      qs.forEach(q => pool.push({ q, p: Math.floor((q.kind === 'tp' ? atT : at).get(q.near ? epGroup({ key: q.near[4] }) : epGroup(q)) * EP_R) }));
+      qs.forEach(q => pool.push({ q, p: Math.floor((own(q) ? atK[q.kind] : at).get(q.near ? epGroup({ key: q.near[4] }) : epGroup(q)) * EP_R) }));
     }
     if (EA.subj === 'en') { epSpace(pool.map(x => x.q)); epPlace(pool); }
     if (EA.subj !== 'en') { const gs = [...new Set(pool.map(x => epGroup(x.q)))], at = new Map(gs.map((g, i) => [g, i])); pool.forEach(x => { x.p = Math.floor(at.get(epGroup(x.q)) / gs.length * EP_R); }); }
@@ -2906,7 +2917,7 @@ function epPreview(P) {
   box.append(h('div', 'font-bold text-slate-800 text-sm', '5회분 미리보기 · ' + (EV_SUBJ[EA.subj] || '') + ' · ' + tgtText(P.t) + ' · 모두 ' + P.rows.length + '회'));
   P.rows.forEach((r, i) => {
     if (!i || P.rows[i - 1].L !== r.L) box.append(h('div', 'text-xs font-bold text-indigo-700 mt-2 pt-2 border-t border-slate-100', epBook(r.L) + ' ' + r.L.name + ' · ' + EP_SCH[r.sch].hs + ' ' + r.g + '학년 · 낼 수 있는 문제 ' + r.total + '개'));
-    const less = r.qs.length < EP.n; box.append(h('div', 'text-xs py-0.5 ' + (less ? 'text-rose-600 font-bold' : 'text-slate-600'), r.w + '회 — ' + r.qs.length + '문항' + (less ? ' (' + (EP.n - r.qs.length) + '문항 부족)' : '') + (EA.subj === 'en' ? ' · ' + EP_SEC.map(s => s + ' ' + r.qs.filter(q => q.sec === s).length).join(' · ') : '')));
+    const less = r.qs.length < EP.n; box.append(h('div', 'text-xs py-0.5 ' + (less ? 'text-rose-600 font-bold' : 'text-slate-600'), r.w + '회 — ' + r.qs.length + '문항' + (less ? ' (' + (EP.n - r.qs.length) + '문항 부족)' : '') + (EA.subj === 'en' ? ' · ' + EP_SEC.filter(s => s !== '내용 이해' || r.qs.some(q => q.sec === s)).map(s => s + ' ' + r.qs.filter(q => q.sec === s).length).join(' · ') : '')));
     if (r.w === EP_R) { const g = P.rows.filter(x => x.L === r.L && x.qs.length), rd = epRounds('exam', g.map(x => [x.w, epBook(x.L) + ' ' + x.L.name + ' ' + x.w + '회', x.qs]), () => { renderExamAdmin(); }); rd.classList.add('hidden'); box.append(btn('📖 문제 보기·풀기', B2 + ' mt-1', async () => rd.classList.toggle('hidden')), rd); }
     if (r.lack && !less) box.append(h('div', 'text-[11px] text-amber-600 font-bold pl-4', '주제 찾기 ' + r.lack + '문항이 모자라 다른 유형으로 채웠습니다.'));
   });
