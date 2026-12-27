@@ -1968,7 +1968,12 @@ function evAppSubj(html, name) {
 /* 문제 그림(qf)을 그림·보기 상자로 바꾼다. SVG는 <img>로만 보여 주므로 스크립트가 실행되지 않는다 */
 function evQf(qf) {
   const r = { fig: '', box: null }; if (!qf) return r;
-  let s = String(qf); const m = /<svg[\s\S]*?<\/svg>/i.exec(s);
+  let s = String(qf); const all = s.match(/<svg[\s\S]*?<\/svg>/gi) || [];
+  if (all.length > 1) { /* 그림이 여러 개(가열 전·가열 후)면 위아래로 이어 한 장으로 만든다 */
+    const W = 400; let y = 0; const one = all.map(x => { const tag = /^<svg[^>]*>/i.exec(x)[0], vb = (/viewBox\s*=\s*["']([^"']+)/i.exec(tag) || [])[1], n = vb ? vb.trim().split(/[\s,]+/).map(Number) : [0, 0, parseFloat((/\swidth\s*=\s*["']([\d.]+)["']/i.exec(tag) || [])[1]), parseFloat((/\sheight\s*=\s*["']([\d.]+)["']/i.exec(tag) || [])[1])]; if (n.length !== 4 || !(n[2] > 0) || !(n[3] > 0)) return null; const H = Math.round(W * n[3] / n[2]), o = '<svg x="0" y="' + y + '" width="' + W + '" height="' + H + '" viewBox="' + n.join(' ') + '">' + x.slice(tag.length); y += H + 12; return o; });
+    if (one.every(Boolean)) { all.slice(1).forEach(x => { s = s.replace(x, ''); }); s = s.replace(all[0], () => '〈SVG〉'); const big = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + (y - 12) + '">' + one.join('') + '</svg>'; r.fig = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(big); s = s.replace('〈SVG〉', ''); }
+  }
+  const m = r.fig ? null : /<svg[\s\S]*?<\/svg>/i.exec(s);
   if (m) { const svg = /^<svg[^>]*\sxmlns\s*=/i.test(m[0]) ? m[0] : m[0].replace(/^<svg/i, '<svg xmlns="http://www.w3.org/2000/svg"'); r.fig = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); s = s.replace(m[0], ''); }
   let txt = ''; try { txt = new DOMParser().parseFromString(s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/(div|p)>/gi, '\n'), 'text/html').body.textContent || ''; } catch (_) {}
   const lines = txt.split('\n').map(x => x.trim()).filter(Boolean), title = lines.length && /^<.*>$/.test(lines[0]) ? lines.shift() : '';
@@ -2211,7 +2216,7 @@ function evMore(id, name, html, subj) {
     (Array.isArray(C.blanks) ? C.blanks : []).forEach((x, i) => { if (x && Array.isArray(x.opts) && x.opts.includes(x.ans)) blank('n' + i, (x.pre || '') + '____' + (x.post || ''), x.ans, x.opts.filter(o => o !== x.ans)); });
     if (Array.isArray(C.items)) { const CT = new Map(); C.items.forEach(x => { if (x && x.ct && x.cb) CT.set(x.ct, x.cb); }); /* 소제목 ct는 낱말이 아니라 제목이므로, 설명 → 제목 한쪽만 묻고 제목·설명의 낱말이 겹치는 보기는 넣지 않는다(답이 둘로 보이지 않게) */
       const L = [...CT].map(([a, b]) => [T(a), T(b)]).filter(([a, b]) => a && b && a.length <= 14 && b.length > 8 && !/적용|읽기|정리|종합|방법|순서|비교|계산|활용|확인|이해|예$|예시|까닭|이유|문제/.test(a));
-      L.forEach(([a, b], i) => { const w = evShuffle(L.filter((x, j) => j !== i && !evClash(x[0], a) && !evClash(x[0], b) && !evClash(x[1], a))).slice(0, 4).map(x => x[0]); if (w.length < 3) return; const o = evShuffle([a, ...w]); add('c' + i, { kind: 'tm', title: '다음 설명과 가장 관계 깊은 것은?\n' + b, opts: o, ans: o.indexOf(a) }); }); }
+      L.forEach(([a, b], i) => { const w = evShuffle(L.filter((x, j) => j !== i && !evClash(x[0], a) && !evClash(x[0], b) && !evClash(x[1], a))).slice(0, 4).map(x => x[0]); if (w.length < 3) return; const o = evShuffle([a, ...w]), hit = b.includes(a); if (!hit && evWords(a).some(x => b.includes(x))) return; /* 설명에 답이 그대로 보이면 빈칸으로 가리고, 일부만 보이면 내지 않는다 */ add('c' + i, { kind: 'tm', title: hit ? '빈칸에 공통으로 알맞은 말은?\n'.replace(b.split(a).length > 2 ? '' : '공통으로 ', '') + b.split(a).join('(        )') : '다음 설명과 가장 관계 깊은 것은?\n' + b, opts: o, ans: o.indexOf(a) }); }); }
   }
   (J('OX') || []).forEach((x, i) => { if (Array.isArray(x)) ox('o' + i, x[0], x[1], x[2]); }); (J('CK') || []).forEach((x, i) => { if (x) ox('c' + i, x.q || x.t, x.a, x.exp); });
   /* 국어 어휘 학습 UNITS.words: 뜻 d · 빈칸 b */
