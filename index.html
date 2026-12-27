@@ -2967,13 +2967,21 @@ async function epTeacher(v) {
   if (!ws.length) return v.append(h('div', 'text-center py-10 text-slate-400 text-sm font-medium', '아직 공유받은 주간평가가 없습니다. 원장님께 공유를 부탁하세요.'));
   epCards(v, ws, dm, us.docs.map(d => ({ id: d.id, name: d.data().name, grade: d.data().grade || '' })).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ko')), 'weekly', () => { renderEval('weekly'); });
 }
+/* 화면 안의 확인 창 (브라우저 확인 창을 막아 둔 곳에서도 누를 수 있게) */
+function epAsk(msg, ok) {
+  return new Promise(res => {
+    const ov = h('div', 'fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4'), card = h('div', 'bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6'), row = h('div', 'flex gap-2 pt-4'), done = v => { ov.remove(); res(v); };
+    row.append(btn(ok, 'flex-1 bg-violet-600 hover:bg-violet-700 text-white font-bold py-3 rounded-xl', async () => done(true)), btn('취소', 'flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl', async () => done(false)));
+    card.append(h('p', 'text-sm font-bold text-slate-700 whitespace-pre-line', msg), row); ov.append(card); document.body.append(ov);
+  });
+}
 async function epIssue(P) {
   const list = P.rows.filter(r => r.qs.length), planId = 'p' + Date.now(), now = Date.now();
   const docs = list.map(r => { const bk = epBook(r.L); return { branchId: EA.bid, kind: 'exam', examKind: 'weekly', subj: EA.subj, title: EP_SCH[r.sch].hs + ' ' + r.g + '학년 ' + (EV_SUBJ[EA.subj] || '') + ' ' + (bk ? bk + ' ' : '') + r.L.name + ' 주간평가 ' + r.w + '회', target: P.t, targetKey: P.key, scopeKey: EA.folder + '/' + r.L.id, folderName: r.L.name, createdAt: now, planId, planL: r.L.id, planS: r.sch, planG: r.g, planName: r.L.name, planBook: bk, planO: P.rows.indexOf(r), planW: r.w, qs: r.qs, keys: r.qs.map(q => q.key) }; });
   if (docs.some(d => JSON.stringify(d).length > 900000)) return alert('그림이 많아 저장할 수 없는 회차가 있습니다. 문항 수를 줄여 주세요.');
   const sup = S.me.role === 'super'; let bids = [EA.bid];
   if (sup) { bids = await shareDialog('주간평가 ' + docs.length + '회분을 공유할 지점', [EA.bid], '만들고 공유'); if (!bids) return; if (!bids.length) return alert('지점을 한 개 이상 고르세요.'); }
-  if (!confirm((sup ? epBn(bids) + '의 ' : '') + tgtText(P.t) + '에게 ' + (EV_SUBJ[EA.subj] || '') + ' 주간평가 ' + docs.length + '회분을 엽니다.\n학생은 정한 평가 시간에만 풀 수 있습니다.\n(' + epRule() + ')')) return;
+  if (!await epAsk((sup ? epBn(bids) + '의 ' : '') + tgtText(P.t) + '에게 ' + (EV_SUBJ[EA.subj] || '') + ' 주간평가 ' + docs.length + '회분을 엽니다.\n학생은 정한 평가 시간에만 풀 수 있습니다.\n(' + epRule() + ')', '저장하기')) return;
   let n = 0; for (const b of bids) n += await epCopyTo(b, docs);
   EA.prep = null; toast(''); alert('만들었습니다. ' + bids.length + '개 지점 · 모두 ' + n + '회' + (n < bids.length * docs.length ? '\n이미 있는 과는 건너뛰었습니다.' : '')); await renderExamAdmin();
 }
