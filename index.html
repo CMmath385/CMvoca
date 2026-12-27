@@ -4273,7 +4273,7 @@ const RP_SUBJ = [['eng', '영어'], ['math', '수학'], ['sci', '과학'], ['kor
 const RP_SN = Object.fromEntries(RP_SUBJ);
 const RP_TOPIC = { math: '수학은', sci: '과학은', kor: '국어는', his: '한국사는', soc: '사회는' };
 const RP_KIND = { day: '일간', week: '주간', month: '월간', card: '성적표' };
-const RP = { bid: null, recs: [], subRecs: [], ent: {}, week: {}, abs: {}, students: [], dates: [] };
+const RP = { bid: null, recs: [], subRecs: [], ent: {}, week: {}, wauto: {}, abs: {}, students: [], dates: [] };
 const rpHex = s => [...new TextEncoder().encode(s)].map(b => b.toString(16).padStart(2, '0')).join('');
 const rpId = (t, key, sub, name) => 'rpt_' + RP.bid + '_' + t + '_' + key + '_' + sub + '_' + rpHex(name);
 const rpPd = s => new Date(s + 'T00:00:00');
@@ -4287,7 +4287,11 @@ const rpSc = v => v == null ? '-' : '<span class="' + rpScCls(v) + '">' + v + '�
 const rpKday = s => { const d = rpPd(s); return (d.getMonth() + 1) + '월 ' + d.getDate() + '일'; };
 const rpRange = (a, b) => { if (a === b) return rpKday(a); const A = rpPd(a), Bd = rpPd(b); return A.getFullYear() === Bd.getFullYear() && A.getMonth() === Bd.getMonth() ? rpKday(a) + '~' + Bd.getDate() + '일' : rpKday(a) + '~' + rpKday(b); };
 // 과목: 자료가 든 큰 폴더(B 영어 · C 수학 · D 국어)로 정하고, 폴더가 없으면 자료 이름으로 짐작
+// 과별 주간평가 기록의 과목: 제목이 '학교 학년 과목 … 주간평가 N회'인 것만 (다시 풀기·월말평가 제목은 해당 없음)
+const RP_WEV = { 영어: 'eng', 수학: 'math', 과학: 'sci', 국어: 'kor', 한국사: 'his', 역사: 'his', 사회: 'soc' };
+const rpWevSub = m => RP_WEV[(/^(?:어람중|오남중|진건고|오남고) \d학년 (영어|수학|과학|국어|한국사|역사|사회) .*주간평가 \d+회$/.exec(m || '') || [])[1]] || '';
 function rpSubjOf(r) {
+  const we = rpWevSub(r.title); if (we) return we;
   const f = r.folder || '';
   if (f === 'B') return 'eng'; if (f === 'C') return 'math'; if (f === 'D') return 'kor';
   const m = r.title || '';
@@ -4358,7 +4362,7 @@ async function renderReport() {
     db.collection('mg').where('branchId', '==', bid).where('kind', '==', 'rpt').get()
   ]);
   toast('');
-  RP.recs = []; RP.subRecs = []; RP.ent = {}; RP.week = {}; RP.abs = {};
+  RP.recs = []; RP.subRecs = []; RP.ent = {}; RP.week = {}; RP.wauto = {}; RP.abs = {};
   const names = new Set(us.docs.map(d => d.data().name).filter(Boolean));
   hs.docs.forEach(d => {
     const x = d.data(); if (x.score == null || !x.studentName) return; // 점수가 비어 있는 기록은 넣지 않음
@@ -4366,6 +4370,7 @@ async function renderReport() {
     const r = { d: x.day || dayOf(ts), t: String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'), s: x.studentName, m: x.title || '-', sec: x.durationSec || 0,
       c: x.correct != null ? x.correct : null, n: x.total || null, sc: x.score, w: [...new Set(x.wrong || [])], sub: rpSubjOf(x) };
     if (r.c == null && r.n) r.c = Math.round(r.sc * r.n / 100);
+    if (rpWevSub(r.m)) { const k = rpWk(rpMon(r.d), r.sub, r.s), e = RP.wauto[k] = RP.wauto[k] || {}; e[r.m] = Math.max(e[r.m] ?? 0, +r.sc || 0); } // 주간평가: 같은 시험을 여러 번 풀면 가장 좋은 점수
     names.add(r.s); (r.sub === 'eng' ? RP.recs : RP.subRecs).push(r);
   });
   const byT = (a, b) => (a.d + a.t).localeCompare(b.d + b.t);
@@ -4448,7 +4453,10 @@ const rpEnts = (a, b, s, sub) => Object.values(RP.ent).filter(e => e.d >= a && e
 const rpSrecs = (a, b, s, sub) => RP.subRecs.filter(r => r.d >= a && r.d <= b && (!s || r.s === s) && r.sub === sub);
 const rpSubScores = (a, b, s, sub) => rpEnts(a, b, s, sub).filter(e => e.sc != null).map(e => e.sc).concat(rpSrecs(a, b, s, sub).map(r => r.sc));
 const rpSubAvg = (a, b, s, sub, eng) => sub === 'eng' ? eng.avg : rpAvg(rpSubScores(a, b, s, sub));
-const rpWsc = (wk, s, k) => { const e = RP.week[rpId('week', wk, k, s)]; return e ? e.sc : null; };
+const rpWk = (wk, k, s) => wk + '|' + k + '|' + s;
+// 주간평가 점수: 선생님이 입력한 점수가 먼저, 없으면 학생이 푼 점수(시험마다 가장 좋은 점수, 그 주에 같은 과목 시험이 여러 개면 평균)
+const rpWman = (wk, s, k) => { const e = RP.week[rpId('week', wk, k, s)]; return e && e.sc != null ? e.sc : null; };
+const rpWsc = (wk, s, k) => { const m = rpWman(wk, s, k); return m != null ? m : rpAvg(Object.values(RP.wauto[rpWk(wk, k, s)] || {})); };
 const rpIsAbs = (wk, s) => !!RP.abs[rpId('abs', wk, 'all', s)];
 const rpMat = (st, k = 2) => st.mats.slice(0, k).map(([m, c]) => esc(m) + ' ' + c + '건').join(', ') + (st.mats.length > k ? ' 외 ' + (st.mats.length - k) + '종' : '');
 const rpWrong = (st, k = 5) => st.wrong.slice(0, k).map(([w]) => esc(w)).join(', ');
@@ -4519,7 +4527,7 @@ function rpWeekBox(who, wk) {
     : '<td style="white-space:nowrap"><label><input type="checkbox" class="rp-absck" data-key="' + wk + '" data-s="' + esc(s) + '"' + (rpIsAbs(wk, s) ? ' checked' : '') + ' aria-label="' + esc(s) + ' 결석, 다음주 재시험"> 결석</label>' + tags(s) + '</td>';
   return '<div class="rp-card"><h2>주간평가 성적 <span class="rp-muted">(' + rpRange(wk, rpDs(end)) + ' 주)</span></h2><table><thead><tr><th>학생</th>' + P.map(k => '<th>' + RP_SN[k] + '</th>').join('') + '<th>결석 · 재시험</th></tr></thead><tbody>' +
     list.map(s => '<tr class="' + (rpIsAbs(wk, s) ? 'rp-abs' : '') + '"><td><b>' + esc(s) + '</b></td>' + P.map(k => cell(s, k)).join('') + absCell(s) + '</tr>').join('') + '</tbody></table>' +
-    (who ? '' : '<p class="rp-muted">결석으로 주간평가를 못 본 학생은 "결석"에 체크하세요. 다음 주 칸에 재시험 대상으로 표시됩니다.</p>') + '</div>';
+    (who ? '' : '<p class="rp-muted">학생이 앱에서 주간평가를 풀면 점수가 자동으로 들어갑니다(같은 시험은 가장 좋은 점수, 한 주에 같은 과목 시험이 여러 개면 평균). 직접 입력하면 입력한 점수가 먼저이고, 지우면 자동 점수로 돌아갑니다.</p><p class="rp-muted">결석으로 주간평가를 못 본 학생은 "결석"에 체크하세요. 다음 주 칸에 재시험 대상으로 표시됩니다.</p>') + '</div>';
 }
 // 학생 한 명의 리포트 (화면·캡처 공용)
 function rpStudentHtml(who, a, b) {
