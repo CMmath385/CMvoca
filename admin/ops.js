@@ -529,9 +529,9 @@ async function renderGrade() {
   const p = roster.find(r => r.id === MG.pid);
   if (!p) return box.append(h('div', 'text-center py-10 text-slate-400 text-sm', '원생을 선택하면 학습 기록 기반 성적표가 나타납니다.'));
   const hs = await db.collection('history').where('branchId', '==', curBranch()).get();
-  const live = hs.docs.map(d => d.data()).filter(r => (r.day || dayOf(r.ts)).startsWith(month) && (r.studentUid === p.id || r.studentName === p.name)).sort((a, b) => a.ts - b.ts);
+  const live = hs.docs.map(d => d.data()).filter(r => (r.day || dayOf(r.ts)).startsWith(month) && (r.studentUid === p.id || r.studentName === p.name) && !(r.kind === 'study' && r.status === 'started' && r.score == null)).sort((a, b) => a.ts - b.ts);
   const note = (await mgGet('gradenote', ['month', month])).find(n => n.pid === p.id) || {};
-  const rows = live.length ? live.map(r => [r.day || dayOf(r.ts), r.title, r.kind === 'study' && r.status !== 'done' ? null : (r.score != null ? r.score : null), r.durationSec || 0, r.kind === 'study' && r.status !== 'done' ? 0 : 1]) : (note.rows || []);
+  const rows = live.length ? live.map(r => [r.day || dayOf(r.ts), r.title, r.kind === 'study' && r.status !== 'done' && !(r.status === 'started' && r.score != null) ? null : (r.score != null ? r.score : null), r.durationSec || 0, r.kind === 'study' && r.status !== 'done' && !(r.status === 'started' && r.score != null) ? 0 : 1]) : (note.rows || []);
   const sc = rows.filter(r => r[2] != null), st2 = { n: rows.length, done: rows.filter(r => r[4]).length, avg: sc.length ? Math.round(sc.reduce((a, r) => a + r[2], 0) / sc.length) + '점' : '-', secs: rows.reduce((a, r) => a + (r[3] || 0), 0) };
   box.append(h('div', 'text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-100 rounded-xl px-3 py-2 mb-3', '학습 ' + st2.n + '건 · 완료 ' + st2.done + '건 · 평균 점수 ' + st2.avg + ' · 총 학습시간 ' + fmtD(st2.secs) + (live.length ? '' : (rows.length ? ' (보관된 성적표)' : ''))));
   if (!rows.length) box.append(h('div', 'text-center py-6 text-slate-400 text-sm', '이 달의 학습 기록이 없습니다.'));
