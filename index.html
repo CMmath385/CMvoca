@@ -1702,47 +1702,107 @@ async function replaceHtml(it) {
 }
 const HTML_FIX = '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content"><style>html{scroll-padding-bottom:45vh}input,textarea,select{font-size:16px!important}</style><script>addEventListener("focusin",function(e){var t=e.target&&e.target.tagName;if(/^(INPUT|TEXTAREA|SELECT)$/.test(t)){document.body.style.paddingBottom="45vh";setTimeout(function(){try{e.target.scrollIntoView({block:"center",behavior:"smooth"})}catch(_){}},300)}});addEventListener("focusout",function(){setTimeout(function(){if(!/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||"")){document.body.style.paddingBottom=""}},200)});<\/script>';
 const HTML_FIX2 = '<script>addEventListener("message",function(e){var d=e.data;if(d&&d.cmZoom)document.documentElement.style.zoom=d.cmZoom;if(d&&d.cmPrint)print()})<\/script>';
+/* 문제를 푸는 도중의 점수(cmPart)를 알려 주는 코드. 학습 HTML 안에 넣는다. CM 기본 학습 화면(#fb·.qhead)과 모의고사 앱(PAS·MS)에서 동작하고, 그 밖의 HTML에서는 아무 일도 하지 않는다 */
+function cmPartFn() {
+  var seen = null, retry = false, ok = 0, no = 0, sent = '';
+  function post(o) { var k = JSON.stringify(o); if (k === sent) return; sent = k; parent.postMessage({ cmPart: o }, '*'); }
+  function labels(i) {
+    try {
+      if (typeof SHEETS !== 'undefined' && typeof MODES !== 'undefined') return Q.wrong.map(function (s) { return MODES[S.mode].name.replace(' ', '') + ' ' + s.n + '번 문장'; });
+      if (typeof UNITS !== 'undefined') return Q.wrong.map(function (w) { return '문법개념 ' + (CUR + 1) + '단원 ' + (U.quiz.findIndex(function (q) { return q.en === w.en && q.ans === w.ans && q.ask === w.ask; }) + 1) + '번'; });
+      if (typeof SHEETS !== 'undefined') return Q.wrong.map(function (n) { return '본문 T/F ' + (n + 1) + '번'; });
+      if (typeof SETS !== 'undefined') return Q.wrong.map(function (w) { return '단어 ' + w.en; });
+    } catch (_) {}
+    return [];
+  }
+  function check() {
+    try {
+      if (typeof PAS !== 'undefined' && typeof MS !== 'undefined' && document.querySelector('.md')) {
+        var p = PAS[P], st = MS[P], d = st ? Object.keys(st.done) : [];
+        if (d.length && !st.sent) post({ correct: Object.keys(st.ok).length, total: d.length, all: p.mod.length, wrong: d.filter(function (i) { return !st.ok[i]; }).map(function (i) { return p.n + '번 변형문제 ' + p.mod[i].n + '번'; }) });
+        return;
+      }
+      var fb = document.getElementById('fb'), b = document.querySelector('.qhead b'); if (!fb || !b || fb === seen) return;
+      var good = fb.querySelector('.ok'), bad = fb.querySelector('.no'); if (!good && !bad) return;
+      var i = parseInt(b.textContent, 10), n = parseInt((b.parentNode.textContent.split('/').pop() || '').trim(), 10); if (!(i > 0) || !(n >= i)) return;
+      seen = fb; if (i === 1) { ok = no = 0; sent = ''; }
+      if (good) ok++; else no++;
+      if (!retry && ok + no === i) post({ correct: ok, total: i, all: n, wrong: labels(i) });
+    } catch (_) {}
+  }
+  addEventListener('click', function (e) { var t = e.target && e.target.closest && e.target.closest('button'); if (!t) return; if (t.id === 'retryWrong') retry = true; else if (t.id === 'restartQ' || t.id === 'restart' || t.dataset.mode || t.dataset.unit || t.dataset.sheet) retry = false; }, true);
+  addEventListener('message', function (e) { var d = e.data; if (!d || !d.cmPart || e.source === parent || e.source === window) return; var o = d.cmPart; try { var pre = PAS[P].n + '번 '; o.wrong = (o.wrong || []).map(function (x) { return pre + x; }); } catch (_) {} parent.postMessage({ cmPart: o }, '*'); });
+  /* 모의고사 앱처럼 안에 또 iframe(srcdoc)을 여는 HTML에도 같은 코드를 넣는다 */
+  try {
+    var pd = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc');
+    Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', { configurable: true, enumerable: true, get: pd.get, set: function (v) { v = String(v); var c = '<script>(' + cmPartFn.toString() + ')()<' + '/script>'; pd.set.call(this, /<head[^>]*>/i.test(v) ? v.replace(/<head[^>]*>/i, function (m) { return m + c; }) : c + v); } });
+  } catch (_) {}
+  function boot() { new MutationObserver(check).observe(document.documentElement, { childList: true, subtree: true }); }
+  if (document.documentElement) boot(); else addEventListener('DOMContentLoaded', boot);
+}
+const HTML_FIX3 = '<script>(' + cmPartFn.toString() + ')()<\/script>';
 function siblingsOf(it) { return S.view === 'content' && S.items.some(i => i.id === it.id) ? visibleKids().filter(i => i.type !== 'folder' && (i.htmlPage || i.linkUrl || i.pdfUrl)) : []; }
 function openItem(it) {
   if (it.htmlPage) return openHtml(it);
   if (it.linkUrl) return openLink(it);
   if (it.pdfUrl) { startStudy(it); window.open(it.pdfUrl, '_blank', 'noopener'); }
 }
+/* 학습 이력 저장 방식 (학생)
+   - 자료를 열기만 하면 기록하지 않는다. 문제를 풀기 시작하면 그때 기록을 만들고, 푸는 동안 점수를 계속 고쳐 저장한다(status 'part').
+   - 문제를 끝까지 풀면(cmResult) 완료('done')로 바꾸고, 다음 문제부터는 새 기록에 저장한다. 그래서 앞에 푼 점수·오답이 지워지지 않는다.
+   - 화면을 닫거나, "아직 학습 중"을 누르거나, 창을 그냥 닫아도 마지막으로 저장한 점수가 남는다. */
+let run = null;
+const RUN_MS = 4000; // 푸는 도중 저장 간격
+function runWrite(status) {
+  const r = run; if (!r || !r.data) return; clearTimeout(r.timer); r.timer = null;
+  const now = Date.now(), d = { ...r.data, endTs: now, durationSec: Math.max(0, Math.round((now - r.start) / 1000)), status }, m = r.me;
+  r.data = null; r.last = now;
+  const fail = () => { toast('⚠️ 학습 기록을 저장하지 못했습니다. 인터넷 연결을 확인하세요.'); setTimeout(() => toast(''), 4000); };
+  if (r.ref) return r.ref.update(d).catch(fail);
+  r.ref = db.collection('history').doc();
+  return r.ref.set({ kind: 'study', branchId: m.branchId, studentUid: m.uid, studentName: m.name, title: r.title, folder: r.folder, itemId: r.itemId, startTs: r.start, ts: r.start, day: dayOf(r.start), ...d, ...(r.all ? { all: r.all } : {}), expireAt: firebase.firestore.Timestamp.fromMillis(r.start + KEEP) }).catch(fail);
+}
+/* 받은 점수 정리: 점수가 없으면 null */
+function runData(r) {
+  const total = Number(r.total) > 0 ? Math.round(Number(r.total)) : null, correct = typeof r.correct === 'number' && r.correct >= 0 ? Math.round(r.correct) : null;
+  let score = typeof r.score === 'number' && isFinite(r.score) ? r.score : (total && correct != null ? correct / total * 100 : null); if (score == null) return null;
+  const wrong = (Array.isArray(r.wrong) ? r.wrong : []).map(x => String((x && x.type) || x).slice(0, 30)).slice(0, 60);
+  return { score: Math.max(0, Math.min(100, Math.round(score))), total, ...(correct != null ? { correct } : {}), wrong, wrongCount: wrong.length };
+}
+function runGet() { if (!pend || !S.me || S.me.role !== 'student' || S.me.isTeacher || pend.uid !== S.me.uid) return null; return run || (run = { me: { uid: S.me.uid, name: S.me.name, branchId: S.me.branchId }, itemId: pend.itemId, title: pend.title, folder: pend.folder || S.folder, start: pend.start, ref: null, last: 0, timer: null, data: null, all: 0 }); }
+function markSolved(score) { pend.solved = true; pend.score = score; sessionStorage.setItem('pend', JSON.stringify(pend)); }
+/* 자료를 닫거나 다음 자료로 넘어갈 때: 아직 저장하지 않은 점수를 저장 */
+function runFlush() { if (run && run.data) runWrite('part'); }
+function endStudy() { runFlush(); run = null; pend = null; sessionStorage.removeItem('pend'); }
 async function autoFinish() {
-  if (!pend) return; const p = pend, sc = S.autoScore, tot = S.autoTotal, cor = S.autoCorrect; pend = null; S.autoScore = S.autoTotal = S.autoCorrect = null; sessionStorage.removeItem('pend');
-  try { await db.collection('history').doc(p.id).update({ endTs: Date.now(), durationSec: Math.round((Date.now() - p.start) / 1000), score: sc != null ? sc : null, status: 'done', ...(tot ? { total: tot } : {}) }); } catch (_) {}
-  saveCorrect(p.id, cor);
+  // 점수가 없는 자료(개념 영상 등)는 1분 이상 봤을 때만 남긴다
+  if (pend && !pend.solved && S.noScore && Date.now() - pend.start >= 60000 && runGet()) { run.data = { score: null }; runWrite('done'); }
+  endStudy();
 }
 window.addEventListener('message', e => {
-  const d = e.data; if (!d || typeof d !== 'object' || !d.cmResult || !S.viewFrame || e.source !== S.viewFrame.contentWindow) return;
-  const r = d.cmResult; let sc = null;
-  if (typeof r.score === 'number') sc = r.score; else if (r.total > 0 && typeof r.correct === 'number') sc = r.correct / r.total * 100;
-  if (sc != null) sc = Math.max(0, Math.min(100, Math.round(sc)));
-  S.autoScore = sc;
-  S.autoTotal = Number(r.total) > 0 ? Math.round(Number(r.total)) : null;
-  S.autoCorrect = typeof r.correct === 'number' && r.correct >= 0 ? Math.round(r.correct) : null;
-  const wrong = (Array.isArray(r.wrong) ? r.wrong : []).map(x => String((x && x.type) || x).slice(0, 30)).slice(0, 60);
-  if (pend && S.me && S.me.role === 'student') {
-    db.collection('history').doc(pend.id).update({ ...(sc != null ? { score: sc } : {}), wrong, wrongCount: wrong.length, total: Number(r.total) || null }).catch(() => {});
-    if (S.autoCorrect != null) saveCorrect(pend.id, S.autoCorrect);
-    wqFromApp(r);
-    rtFromApp(r, pend);
+  const d = e.data; if (!d || typeof d !== 'object' || !(d.cmResult || d.cmPart) || !S.viewFrame || e.source !== S.viewFrame.contentWindow) return;
+  const fin = !!d.cmResult, r = d.cmResult || d.cmPart, x = runData(r), g = runGet(); if (!g) return;
+  if (x) {
+    g.data = x; if (!fin && !g.ref) g.all = Number(r.all) > 0 ? Math.round(Number(r.all)) : 0; markSolved(x.score);
+    if (fin) { runWrite('done'); run = { ...g, start: Date.now(), ref: null, last: 0, timer: null, data: null, all: 0 }; }
+    else if (Date.now() - g.last >= RUN_MS) runWrite('part');
+    else if (!g.timer) g.timer = setTimeout(() => { if (run === g) runFlush(); }, RUN_MS);
   }
+  if (fin) { wqFromApp(r); rtFromApp(r, pend); }
 });
-/* 맞힌 문항 수 저장 — 따로 저장해서, Firestore 규칙에 correct가 아직 없어도 다른 학습 기록은 그대로 저장됨 */
-function saveCorrect(id, correct) { if (id && correct != null) db.collection('history').doc(id).update({ correct }).catch(() => {}); }
+window.addEventListener('pagehide', runFlush);
 S.zoom = 1;
 async function openHtml(it) {
   toast('불러오는 중...');
   const d = await db.collection('pages').doc(it.id).get(); toast('');
   if (!d.exists || !d.data().html) return alert('학습 자료를 불러오지 못했습니다. 관리자에게 문의하세요.');
-  startStudy(it);
-  let html = d.data().html; const fix = HTML_FIX + HTML_FIX2; html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + fix) : fix + html;
+  startStudy(it); S.noScore = !/cmResult/.test(d.data().html);
+  let html = d.data().html; const fix = HTML_FIX + HTML_FIX2 + HTML_FIX3; html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + fix) : fix + html;
   const sib = siblingsOf(it), idx = sib.findIndex(x => x.id === it.id);
   const ov = h('div', 'fixed inset-0 bg-white flex flex-col'); ov.style.zIndex = '60'; ov.style.height = '100dvh';
   const bar = h('div', 'flex items-center justify-between gap-2 px-3 py-2 bg-slate-900 text-white flex-shrink-0'), prev = document.body.style.overflow;
   const shut = () => { ov.remove(); S.viewFrame = null; document.body.style.overflow = prev; };
-  const close = () => { navViewerClose(); shut(); showStudyModal(); };
+  const close = () => { navViewerClose(); shut(); if (pend && pend.solved) { const sc = pend.score; endStudy(); toast('학습 기록이 저장되었습니다. (' + sc + '점)'); setTimeout(() => toast(''), 2000); } else showStudyModal(); };
   const go = async o => { shut(); await autoFinish(); openItem(sib[idx + o]); };
   bar.append(btn('← 돌아가기', 'bg-white/15 hover:bg-white/25 text-white font-bold text-sm px-4 py-2.5 rounded-xl', async () => close()), h('div', 'flex-grow min-w-0 text-xs font-bold truncate text-center', it.name + (sib.length > 1 && idx >= 0 ? '  (' + (idx + 1) + '/' + sib.length + ')' : '')), btn('✅ 학습 완료', 'bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm px-4 py-2.5 rounded-xl', async () => close()));
   const fr = h('iframe', 'flex-grow w-full border-0 bg-white'); fr.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups'); fr.setAttribute('title', it.name); fr.srcdoc = html; S.viewFrame = fr;
@@ -3650,7 +3710,7 @@ async function renderHwStaff(v) {
   });
   // 약점 리포트
   const by = {};
-  hist.docs.map(d => d.data()).filter(r => r.kind === 'study' && r.score != null && r.ts >= cut && r.studentUid).forEach(r => {
+  hist.docs.map(d => d.data()).filter(r => r.kind === 'study' && r.status !== 'part' && r.score != null && r.ts >= cut && r.studentUid).forEach(r => {
     const s2 = by[r.studentUid] || (by[r.studentUid] = { name: r.studentName, items: {}, wrong: {} }), k = r.itemId || r.title;
     if (!s2.items[k] || s2.items[k].ts < r.ts) s2.items[k] = r;
     (r.wrong || []).forEach(t => { s2.wrong[t] = (s2.wrong[t] || 0) + 1; });
@@ -4211,17 +4271,15 @@ const fmtD = s => Math.floor(s / 60) + '분 ' + (s % 60) + '초';
 function startStudy(it) {
   if (S.me.role !== 'student' || S.me.isTeacher) return; // 강사는 학습 기록을 남기지 않음
   markHwOpened(it.id);
-  const start = Date.now();
-  db.collection('history').add({ kind: 'study', branchId: S.me.branchId, studentUid: S.me.uid, studentName: S.me.name, title: it.name, folder: it.folder || S.folder, itemId: it.id, startTs: start, ts: start, day: dayOf(start), endTs: null, durationSec: null, score: null, status: 'started', expireAt: firebase.firestore.Timestamp.fromMillis(start + KEEP) })
-    .then(r => { pend = { id: r.id, title: it.name, start, uid: S.me.uid, itemId: it.id }; sessionStorage.setItem('pend', JSON.stringify(pend)); }).catch(() => {});
+  runFlush(); run = null; // 앞에서 풀던 자료의 점수를 먼저 저장
+  pend = { title: it.name, start: Date.now(), uid: S.me.uid, itemId: it.id, folder: it.folder || S.folder }; sessionStorage.setItem('pend', JSON.stringify(pend)); // 여기서는 이력에 쓰지 않는다(열기만 한 것은 기록하지 않음)
 }
 function showStudyModal() {
   if (!pend || !S.me || S.me.role !== 'student' || pend.uid !== S.me.uid) return;
-  if (!$('yt-modal').classList.contains('hidden')) return;
+  if (!$('yt-modal').classList.contains('hidden') || S.viewFrame) return;
+  if (pend.solved) return endStudy(); // 점수는 이미 저장됨
   $('study-info').textContent = '"' + pend.title + '" · 시작 ' + fmtT(pend.start) + ' · 경과 ' + fmtD(Math.round((Date.now() - pend.start) / 1000));
-  $('study-score').value = S.autoScore != null ? S.autoScore : '';
-  $('study-total').value = S.autoTotal != null ? S.autoTotal : '';
-  $('study-correct').value = S.autoCorrect != null ? S.autoCorrect : '';
+  ['study-score', 'study-total', 'study-correct'].forEach(id => { $(id).value = ''; });
   $('study-modal').classList.remove('hidden'); $('study-modal').classList.add('flex');
 }
 function calcStudyScore() {
@@ -4241,10 +4299,9 @@ async function saveStudy() {
   const sv = $('study-score').value.trim(); let score = null;
   if (total) score = Math.round(correct / total * 100);
   else if (sv !== '') { score = Number(sv); if (!(score >= 0 && score <= 100)) return alert('점수는 0~100 사이로 입력하세요.'); score = Math.round(score); }
-  const end = Date.now(), id = pend.id;
-  await db.collection('history').doc(id).update({ endTs: end, durationSec: Math.round((end - pend.start) / 1000), score, status: 'done', ...(total ? { total } : {}) });
-  saveCorrect(id, correct);
-  pend = null; S.autoScore = S.autoTotal = S.autoCorrect = null; sessionStorage.removeItem('pend'); hideStudyModal();
+  const g = runGet(); if (!g) return hideStudyModal();
+  g.data = { score, ...(total ? { total, correct } : {}) }; await runWrite('done');
+  endStudy(); hideStudyModal();
   toast('학습 기록이 저장되었습니다.'); setTimeout(() => toast(''), 2000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) showStudyModal(); });
@@ -4253,9 +4310,11 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) show
 const fmtDT = ts => { const d = new Date(ts); return dayOf(ts) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 const fmtHM = ts => { const d = new Date(ts); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); };
 // 맞힌 문항: 저장된 값, 없으면 점수·전체 문항으로 역산 (전체 100문항 이하에서는 정확히 같음)
+// 열기만 한 예전 기록(점수 없음)은 이력에 보이지 않게 한다
+const histOpenOnly = r => r.kind === 'study' && r.status === 'started' && r.score == null;
 const histCorrect = r => r.correct != null ? r.correct : (r.total > 0 && r.total <= 100 && r.score != null ? Math.round(r.score * r.total / 100) : null);
 function histCells(r) {
-  const study = r.kind === 'study', done = !study || r.status === 'done', c = histCorrect(r);
+  const study = r.kind === 'study', done = !study || r.status === 'done' || (r.status === 'started' && r.score != null), c = histCorrect(r);
   return {
     date: fmtDT(study ? r.startTs || r.ts : r.ts),
     start: study && r.startTs ? fmtHM(r.startTs) : '-',
@@ -4263,7 +4322,7 @@ function histCells(r) {
     dur: study && r.durationSec ? fmtD(r.durationSec) : '-',
     qs: r.total > 0 ? (c != null ? c + ' / ' + r.total : '- / ' + r.total) : '-',
     score: r.score != null ? r.score + '점' : '-',
-    state: !study ? '점수 입력' : done ? '완료' : '학습 중·완료 기록 없음',
+    state: !study ? '점수 입력' : done ? '완료' : '푼 데까지 저장' + (r.all > r.total ? ' (전체 ' + r.all + '문항)' : ''),
     done,
   };
 }
@@ -4273,7 +4332,7 @@ async function renderHistory() {
   const old = snap.docs.filter(d => d.data().ts < cut);
   if (sup) { try { (await db.collection('history').where('ts', '<', cut).limit(400).get()).docs.forEach(d => { if (!old.some(o => o.id === d.id)) old.push(d); }); } catch (_) {} }
   for (let i = 0; i < old.length; i += 400) { const b = db.batch(); old.slice(i, i + 400).forEach(d => b.delete(d.ref)); await b.commit().catch(() => {}); }
-  let rec = snap.docs.filter(d => d.data().ts >= cut).map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.ts - a.ts);
+  let rec = snap.docs.filter(d => d.data().ts >= cut && !histOpenOnly(d.data())).map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.ts - a.ts);
   const names = [...new Set(rec.map(r => r.studentName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko'));
   const flt = names.includes(S.hFilter) ? S.hFilter : ''; S.hFilter = flt;
   if (flt) rec = rec.filter(r => r.studentName === flt);
@@ -4309,11 +4368,11 @@ async function renderHistory() {
   // 요약: 건수 · 평균 점수 · 총 학습 시간
   const sc = rec.filter(r => r.score != null), secs = rec.reduce((a, r) => a + (r.durationSec || 0), 0);
   v.append(h('div', 'text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-100 rounded-xl px-3 py-2 mb-3', '학습 ' + rec.length + '건 · 완료 ' + cells.filter(([, c]) => c.done).length + '건 · 평균 점수 ' + (sc.length ? Math.round(sc.reduce((a, r) => a + r.score, 0) / sc.length) + '점' : '-') + ' · 총 학습 시간 ' + fmtD(secs)));
-  v.append(h('p', 'text-xs text-slate-400 mb-3', '학습 이력은 30일 동안 보관되고 이후 자동 삭제됩니다. 학생이 자료를 열면 시작 시각이, "학습 완료 저장"을 누르면 종료 시각·학습 시간·문항·점수가 기록됩니다.'));
+  v.append(h('p', 'text-xs text-slate-400 mb-3', '학습 이력은 30일 동안 보관되고 이후 자동 삭제됩니다. 학생이 문제를 풀면 점수·오답·학습 시간이 자동으로 기록되고, 중간에 나가면 푼 데까지 기록됩니다. 열기만 한 자료는 기록하지 않습니다.'));
   const rowOf = ([r, c]) => {
     const state = pill(c.state, !c.done ? 'bg-amber-100 text-amber-700' : r.kind === 'study' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600');
     const sc2 = h('span', 'font-bold ' + (r.score == null ? 'text-slate-400' : r.score >= 90 ? 'text-emerald-600' : r.score >= 70 ? 'text-indigo-700' : 'text-rose-600'), c.score);
-    const qs = r.wrongCount ? [c.qs, '오답 ' + r.wrongCount + '개' + (r.wrong && r.wrong.length ? ' · ' + [...new Set(r.wrong)].slice(0, 5).join(', ') : '')] : c.qs;
+    const qs = r.wrongCount ? [c.qs, '오답 ' + r.wrongCount + '개' + (r.wrong && r.wrong.length ? ' · ' + [...new Set(r.wrong)].join(', ') : '')] : c.qs;
     return [h('span', 'whitespace-nowrap text-slate-600', c.date), h('span', 'font-bold text-slate-800 whitespace-nowrap', r.studentName || '-')]
       .concat(sup ? [h('span', 'whitespace-nowrap text-slate-500', branchName(r.branchId))] : [])
       .concat([h('span', 'text-slate-800', r.title || '-'), h('span', 'whitespace-nowrap', c.start), h('span', 'whitespace-nowrap', c.end), h('span', 'whitespace-nowrap', c.dur), qs, sc2, state]);
@@ -4441,7 +4500,7 @@ async function renderReport() {
   RP.recs = []; RP.subRecs = []; RP.ent = {}; RP.week = {}; RP.wauto = {}; RP.abs = {};
   const names = new Set(us.docs.map(d => d.data().name).filter(Boolean));
   hs.docs.forEach(d => {
-    const x = d.data(); if (x.score == null || !x.studentName) return; // 점수가 비어 있는 기록은 넣지 않음
+    const x = d.data(); if (x.score == null || x.status === 'part' || !x.studentName) return; // 점수가 비어 있는 기록은 넣지 않음
     const ts = x.kind === 'study' ? (x.startTs || x.ts) : x.ts, dt = new Date(ts);
     const r = { d: x.day || dayOf(ts), t: String(dt.getHours()).padStart(2, '0') + ':' + String(dt.getMinutes()).padStart(2, '0'), s: x.studentName, m: x.title || '-', sec: x.durationSec || 0,
       c: x.correct != null ? x.correct : null, n: x.total || null, sc: x.score, w: [...new Set(x.wrong || [])], sub: rpSubjOf(x) };
