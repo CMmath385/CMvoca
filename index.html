@@ -124,21 +124,11 @@ body{font-family:'Pretendard',sans-serif}
 
 <div id="study-modal" class="hidden fixed inset-0 bg-slate-900/70 z-50 items-center justify-center p-4">
   <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6">
-    <h3 class="text-lg font-bold text-slate-800 mb-1">학습을 마쳤나요?</h3>
+    <h3 id="study-title" class="text-lg font-bold text-slate-800 mb-1">학습을 마쳤나요?</h3>
     <p id="study-info" class="text-xs text-slate-500 mb-4"></p>
-    <p id="study-saved" class="hidden text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-3"></p>
-    <div id="study-inputs">
-    <div class="grid grid-cols-2 gap-2 mb-3">
-      <div><label class="block text-xs font-bold text-slate-600 mb-1.5">전체 문항 수</label>
-        <input id="study-total" type="number" min="1" inputmode="numeric" placeholder="예) 20" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold"></div>
-      <div><label class="block text-xs font-bold text-slate-600 mb-1.5">맞힌 문항 수</label>
-        <input id="study-correct" type="number" min="0" inputmode="numeric" placeholder="예) 17" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold"></div>
-    </div>
-    <label class="block text-xs font-bold text-slate-600 mb-1.5">100점 만점 점수 <span class="font-medium text-slate-400">(문항 수를 넣으면 자동 계산 · 없으면 비워 두세요)</span></label>
-    <input id="study-score" type="number" min="0" max="100" inputmode="numeric" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold mb-4">
-    </div>
+    <p id="study-saved" class="text-sm font-bold rounded-xl p-3 mb-3"></p>
     <div class="flex gap-2">
-      <button onclick="safe(saveStudy)" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-3 rounded-xl">학습 완료 저장</button>
+      <button id="study-ok" onclick="safe(saveStudy)" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-3 rounded-xl">학습 완료 저장</button>
       <button onclick="leaveStudy()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold py-3 rounded-xl">아직 학습 중</button>
     </div>
   </div>
@@ -1759,12 +1749,14 @@ const RUN_MS = 4000; // 푸는 도중 저장 간격
 function runWrite(status) {
   const r = run; if (!r || !r.data) return; clearTimeout(r.timer); r.timer = null;
   const now = Date.now(), d = { ...r.data, endTs: now, durationSec: Math.max(0, Math.round((now - r.start) / 1000)), status }, m = r.me;
-  r.data = null; r.last = now;
+  r.data = null; r.last = now; r.video = !!pend && pend.kind === 'video';
   const fail = () => { toast('⚠️ 학습 기록을 저장하지 못했습니다. 인터넷 연결을 확인하세요.'); setTimeout(() => toast(''), 4000); };
   if (r.ref) return r.ref.update(d).catch(fail);
   r.ref = db.collection('history').doc();
-  return r.ref.set({ kind: 'study', branchId: m.branchId, studentUid: m.uid, studentName: m.name, title: r.title, folder: r.folder, itemId: r.itemId, startTs: r.start, ts: r.start, day: dayOf(r.start), ...d, ...(r.all ? { all: r.all } : {}), expireAt: firebase.firestore.Timestamp.fromMillis(r.start + KEEP) }).catch(fail);
+  return r.ref.set({ kind: 'study', branchId: m.branchId, studentUid: m.uid, studentName: m.name, title: r.title, folder: r.folder, itemId: r.itemId, startTs: r.start, ts: r.start, day: dayOf(r.start), ...d, ...(r.all ? { all: r.all } : {}), ...(r.video && d.score == null ? { video: true } : {}), expireAt: firebase.firestore.Timestamp.fromMillis(r.start + KEEP) }).catch(fail);
 }
+/* 자료 종류: video 영상 · app 문제를 푸는 HTML · file 그 밖(PDF·링크 등) */
+function setKind(k) { if (pend) { pend.kind = k; sessionStorage.setItem('pend', JSON.stringify(pend)); } }
 /* 받은 점수 정리: 점수가 없으면 null */
 function runData(r) {
   const total = Number(r.total) > 0 ? Math.round(Number(r.total)) : null, correct = typeof r.correct === 'number' && r.correct >= 0 ? Math.round(r.correct) : null;
@@ -1799,7 +1791,7 @@ async function openHtml(it) {
   toast('불러오는 중...');
   const d = await db.collection('pages').doc(it.id).get(); toast('');
   if (!d.exists || !d.data().html) return alert('학습 자료를 불러오지 못했습니다. 관리자에게 문의하세요.');
-  startStudy(it); S.noScore = !/cmResult/.test(d.data().html);
+  startStudy(it); S.noScore = !/cmResult/.test(d.data().html); setKind(!S.noScore ? 'app' : /영상/.test(it.name) || /const LESSONS\b/.test(d.data().html) ? 'video' : 'file');
   let html = d.data().html; const fix = HTML_FIX + HTML_FIX2 + HTML_FIX3; html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + fix) : fix + html;
   const sib = siblingsOf(it), idx = sib.findIndex(x => x.id === it.id);
   const ov = h('div', 'fixed inset-0 bg-white flex flex-col'); ov.style.zIndex = '60'; ov.style.height = '100dvh';
@@ -4257,7 +4249,7 @@ function ytId(u) {
 }
 function openLink(it) {
   startStudy(it);
-  const id = ytId(it.linkUrl);
+  const id = ytId(it.linkUrl); setKind(id || /영상/.test(it.name) ? 'video' : 'file');
   if (!id) { window.open(it.linkUrl, '_blank', 'noopener'); return; }
   $('yt-title').textContent = it.name; $('yt-frame').src = 'https://www.youtube.com/embed/' + id;
   $('yt-modal').classList.remove('hidden'); $('yt-modal').classList.add('flex'); navViewerOpen(closeYt);
@@ -4282,17 +4274,13 @@ function showStudyModal(closing) {
   if (!pend || !S.me || S.me.role !== 'student' || pend.uid !== S.me.uid) return;
   if (!$('yt-modal').classList.contains('hidden') || S.viewFrame) return;
   if (pend.solved && !closing) { if ($('study-modal').classList.contains('hidden')) endStudy(); return; } // 점수는 이미 저장됨
-  // 문제를 푼 경우: 점수 입력 칸 대신 저장 안내를 보여 준다
-  $('study-saved').textContent = pend.solved ? '✅ ' + SAVED_MSG + ' (' + pend.score + '점)' : ''; $('study-saved').classList.toggle('hidden', !pend.solved); $('study-inputs').classList.toggle('hidden', !!pend.solved);
+  // 점수는 자동으로만 저장한다(학생이 직접 입력하지 않음). 종이 시험·PDF 점수는 선생님이 [+ 점수 입력]으로 넣는다
   $('study-info').textContent = '"' + pend.title + '" · 시작 ' + fmtT(pend.start) + ' · 경과 ' + fmtD(Math.round((Date.now() - pend.start) / 1000));
-  ['study-score', 'study-total', 'study-correct'].forEach(id => { $(id).value = ''; });
+  const vid = pend.kind === 'video', msg = pend.solved ? '✅ ' + SAVED_MSG + ' (' + pend.score + '점)' : vid ? '🎬 영상을 끝까지 봤으면 [영상학습 완료]를 누르세요.' : pend.kind === 'app' ? '푼 문제가 없어서 저장할 점수가 없습니다.' : '';
+  $('study-title').textContent = vid && !pend.solved ? '영상을 다 봤나요?' : '학습을 마쳤나요?'; $('study-ok').textContent = vid && !pend.solved ? '영상학습 완료' : '학습 완료 저장';
+  $('study-saved').textContent = msg; $('study-saved').className = 'text-sm font-bold rounded-xl p-3 mb-3 border ' + (!msg ? 'hidden' : pend.kind === 'app' && !pend.solved ? 'text-slate-600 bg-slate-50 border-slate-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200');
   $('study-modal').classList.remove('hidden'); $('study-modal').classList.add('flex');
 }
-function calcStudyScore() {
-  const t = parseInt($('study-total').value, 10), c = parseInt($('study-correct').value, 10);
-  if (t > 0 && c >= 0 && c <= t) $('study-score').value = Math.round(c / t * 100);
-}
-['study-total', 'study-correct'].forEach(id => $(id).addEventListener('input', calcStudyScore));
 function hideStudyModal() { $('study-modal').classList.add('hidden'); $('study-modal').classList.remove('flex'); }
 /* "아직 학습 중": 푼 점수가 있으면 저장된다고 알려 준다. 푼 문제가 없으면 저장할 점수가 없으므로 문구를 띄우지 않는다 */
 function leaveStudy() {
@@ -4302,19 +4290,10 @@ function leaveStudy() {
 async function saveStudy() {
   if (!pend) return hideStudyModal();
   if (pend.solved) { endStudy(); hideStudyModal(); toast('학습 기록이 저장되었습니다.'); setTimeout(() => toast(''), 2000); return; }
-  const tv = $('study-total').value.trim(), cv = $('study-correct').value.trim();
-  let total = null, correct = null;
-  if (tv !== '' || cv !== '') {
-    total = parseInt(tv, 10); correct = parseInt(cv, 10);
-    if (!(total > 0) || !(correct >= 0) || correct > total) return alert('전체 문항 수와 맞힌 문항 수를 함께 올바르게 입력하세요.\n(맞힌 문항 수는 전체 문항 수보다 클 수 없습니다)');
-  }
-  const sv = $('study-score').value.trim(); let score = null;
-  if (total) score = Math.round(correct / total * 100);
-  else if (sv !== '') { score = Number(sv); if (!(score >= 0 && score <= 100)) return alert('점수는 0~100 사이로 입력하세요.'); score = Math.round(score); }
-  const g = runGet(); if (!g) return hideStudyModal();
-  g.data = { score, ...(total ? { total, correct } : {}) }; await runWrite('done');
+  const g = runGet(), vid = pend.kind === 'video'; if (!g) return hideStudyModal();
+  g.data = { score: null }; await runWrite('done');
   endStudy(); hideStudyModal();
-  toast('학습 기록이 저장되었습니다.'); setTimeout(() => toast(''), 2000);
+  toast(vid ? '🎬 영상학습 완료' : '학습 기록이 저장되었습니다.'); setTimeout(() => toast(''), 2000);
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) showStudyModal(); });
 
@@ -4334,7 +4313,7 @@ function histCells(r) {
     dur: study && r.durationSec ? fmtD(r.durationSec) : '-',
     qs: r.total > 0 ? (c != null ? c + ' / ' + r.total : '- / ' + r.total) : '-',
     score: r.score != null ? r.score + '점' : '-',
-    state: !study ? '점수 입력' : done ? '완료' : '푼 데까지 저장' + (r.all > r.total ? ' (전체 ' + r.all + '문항)' : ''),
+    state: !study ? '점수 입력' : done ? (r.score == null && (r.video || /영상/.test(r.title || '')) ? '영상학습 완료' : '완료') : '푼 데까지 저장' + (r.all > r.total ? ' (전체 ' + r.all + '문항)' : ''),
     done,
   };
 }
