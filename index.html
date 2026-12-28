@@ -126,6 +126,8 @@ body{font-family:'Pretendard',sans-serif}
   <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6">
     <h3 class="text-lg font-bold text-slate-800 mb-1">학습을 마쳤나요?</h3>
     <p id="study-info" class="text-xs text-slate-500 mb-4"></p>
+    <p id="study-saved" class="hidden text-sm font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl p-3 mb-3"></p>
+    <div id="study-inputs">
     <div class="grid grid-cols-2 gap-2 mb-3">
       <div><label class="block text-xs font-bold text-slate-600 mb-1.5">전체 문항 수</label>
         <input id="study-total" type="number" min="1" inputmode="numeric" placeholder="예) 20" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold"></div>
@@ -134,9 +136,10 @@ body{font-family:'Pretendard',sans-serif}
     </div>
     <label class="block text-xs font-bold text-slate-600 mb-1.5">100점 만점 점수 <span class="font-medium text-slate-400">(문항 수를 넣으면 자동 계산 · 없으면 비워 두세요)</span></label>
     <input id="study-score" type="number" min="0" max="100" inputmode="numeric" class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl font-bold mb-4">
+    </div>
     <div class="flex gap-2">
       <button onclick="safe(saveStudy)" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold py-3 rounded-xl">학습 완료 저장</button>
-      <button onclick="hideStudyModal()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold py-3 rounded-xl">아직 학습 중</button>
+      <button onclick="leaveStudy()" class="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold py-3 rounded-xl">아직 학습 중</button>
     </div>
   </div>
 </div>
@@ -1802,7 +1805,7 @@ async function openHtml(it) {
   const ov = h('div', 'fixed inset-0 bg-white flex flex-col'); ov.style.zIndex = '60'; ov.style.height = '100dvh';
   const bar = h('div', 'flex items-center justify-between gap-2 px-3 py-2 bg-slate-900 text-white flex-shrink-0'), prev = document.body.style.overflow;
   const shut = () => { ov.remove(); S.viewFrame = null; document.body.style.overflow = prev; };
-  const close = () => { navViewerClose(); shut(); if (pend && pend.solved) { const sc = pend.score; endStudy(); toast('학습 기록이 저장되었습니다. (' + sc + '점)'); setTimeout(() => toast(''), 2000); } else showStudyModal(); };
+  const close = () => { navViewerClose(); shut(); runFlush(); showStudyModal(true); };
   const go = async o => { shut(); await autoFinish(); openItem(sib[idx + o]); };
   bar.append(btn('← 돌아가기', 'bg-white/15 hover:bg-white/25 text-white font-bold text-sm px-4 py-2.5 rounded-xl', async () => close()), h('div', 'flex-grow min-w-0 text-xs font-bold truncate text-center', it.name + (sib.length > 1 && idx >= 0 ? '  (' + (idx + 1) + '/' + sib.length + ')' : '')), btn('✅ 학습 완료', 'bg-emerald-500 hover:bg-emerald-600 text-white font-bold text-sm px-4 py-2.5 rounded-xl', async () => close()));
   const fr = h('iframe', 'flex-grow w-full border-0 bg-white'); fr.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-popups'); fr.setAttribute('title', it.name); fr.srcdoc = html; S.viewFrame = fr;
@@ -4274,10 +4277,13 @@ function startStudy(it) {
   runFlush(); run = null; // 앞에서 풀던 자료의 점수를 먼저 저장
   pend = { title: it.name, start: Date.now(), uid: S.me.uid, itemId: it.id, folder: it.folder || S.folder }; sessionStorage.setItem('pend', JSON.stringify(pend)); // 여기서는 이력에 쓰지 않는다(열기만 한 것은 기록하지 않음)
 }
-function showStudyModal() {
+const SAVED_MSG = '지금까지 학습한 점수가 저장됩니다.';
+function showStudyModal(closing) {
   if (!pend || !S.me || S.me.role !== 'student' || pend.uid !== S.me.uid) return;
   if (!$('yt-modal').classList.contains('hidden') || S.viewFrame) return;
-  if (pend.solved) return endStudy(); // 점수는 이미 저장됨
+  if (pend.solved && !closing) { if ($('study-modal').classList.contains('hidden')) endStudy(); return; } // 점수는 이미 저장됨
+  // 문제를 푼 경우: 점수 입력 칸 대신 저장 안내를 보여 준다
+  $('study-saved').textContent = pend.solved ? '✅ ' + SAVED_MSG + ' (' + pend.score + '점)' : ''; $('study-saved').classList.toggle('hidden', !pend.solved); $('study-inputs').classList.toggle('hidden', !!pend.solved);
   $('study-info').textContent = '"' + pend.title + '" · 시작 ' + fmtT(pend.start) + ' · 경과 ' + fmtD(Math.round((Date.now() - pend.start) / 1000));
   ['study-score', 'study-total', 'study-correct'].forEach(id => { $(id).value = ''; });
   $('study-modal').classList.remove('hidden'); $('study-modal').classList.add('flex');
@@ -4288,8 +4294,14 @@ function calcStudyScore() {
 }
 ['study-total', 'study-correct'].forEach(id => $(id).addEventListener('input', calcStudyScore));
 function hideStudyModal() { $('study-modal').classList.add('hidden'); $('study-modal').classList.remove('flex'); }
+/* "아직 학습 중": 푼 점수가 있으면 저장된다고 알려 준다. 푼 문제가 없으면 저장할 점수가 없으므로 문구를 띄우지 않는다 */
+function leaveStudy() {
+  hideStudyModal(); if (!pend || !pend.solved) return;
+  endStudy(); toast(SAVED_MSG); setTimeout(() => toast(''), 3000);
+}
 async function saveStudy() {
   if (!pend) return hideStudyModal();
+  if (pend.solved) { endStudy(); hideStudyModal(); toast('학습 기록이 저장되었습니다.'); setTimeout(() => toast(''), 2000); return; }
   const tv = $('study-total').value.trim(), cv = $('study-correct').value.trim();
   let total = null, correct = null;
   if (tv !== '' || cv !== '') {
