@@ -1427,6 +1427,7 @@ function pdfDragSelect(shown, rows, boxes, onChange) {
 /* ===== PDF 찾아서 인쇄: 학년 → 과목 → 출판사를 눌러 바로 찾고 열기·인쇄·묶어 인쇄 (본원, PDF 자료실 맨 위) =====
    · 처음 한 번만 목록 전체를 읽어 두고 화면 안에서 거름. 학년이 저장되지 않은 파일은 이름에서 학년을 찾고, 그래도 없으면 맨 앞 "학년 없는 PDF"에 모음 */
 const PF = { all: null, g: '', s: '', b: '', k: '', q: '', sel: new Map(), n: 60 }, PF_GR = ['초등', '중1', '중2', '중3', '고1', '고2', '고3'];
+const PF_PUB = { '중2 수학': '비상' }; // 출판사가 적혀 있지 않은 파일의 출판사 (학원에서 쓰는 교과서)
 const pfSq = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_·.,()\-~:/]/g, '');
 function pfGrade(p) {
   const n = String(p.name || '').normalize('NFC'), m = /^(초|중|고)[1-6]$/.test(p.grade || '') ? p.grade : (/(?:^|[^가-힣])(초|중|고)\s?([1-6])(?!\d)/.exec(n) || []).slice(1).join('');
@@ -1442,7 +1443,7 @@ function pfPub(p) { // 출판사: 저장된 것 → 이름 속 출판사(저자)
   const n = String(p.name || '').normalize('NFC');
   if (p.publisher && p.publisher !== '기타' && p.publisher !== 'CM자체교재') return p.publisher;
   const x = /해냄/.test(n) ? '해냄' : PUBLISHERS.find(v => v !== 'CM자체교재' && n.toLowerCase().includes(v.toLowerCase())); if (x) return x;
-  return /일관성있는/.test(n) ? '일관성 있는 영문법' : /나비효과/.test(n) ? '나비효과' : /개념원리/.test(n) ? '개념원리' : /워드마스터/.test(n) ? '워드마스터' : p.publisher === 'CM자체교재' || /(^|_)CM/.test(n) ? 'CM자체교재' : '기타';
+  return /일관성있는/.test(n) ? '일관성 있는 영문법' : /나비효과/.test(n) ? '나비효과' : /개념원리/.test(n) ? '개념원리' : /워드마스터/.test(n) ? '워드마스터' : p.publisher === 'CM자체교재' || /(^|_)CM/.test(n) ? 'CM자체교재' : PF_PUB[pfGrade(p) + ' ' + pfSubj(p)] || '기타';
 }
 const pfKind = p => /교사용|선생님용|정답(?!\s?포함)|해설/.test(String(p.name || '').normalize('NFC')) ? '교사용' : '학생용';
 async function pfLoad(force) {
@@ -1494,7 +1495,7 @@ function pdfFinder() {
     if (PF.all && PF.g) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const ord = ['영어', '수학', '국어', '과학', '사회', '한국사']; const o = s => { const i = ord.indexOf(s); return i < 0 ? (s === '기타' ? 99 : 50) : i; };
       row('② 과목', [...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = PF.k = ''; })))); }
     if (PF.all && PF.g && PF.s) { const c = new Map(); pfFind('b').forEach(x => c.set(x.b, (c.get(x.b) || 0) + 1)); const o = b => b === '기타' ? 2 : b === 'CM자체교재' ? 1 : 0;
-      if (c.size > 1 || PF.b) row('③ 출판사', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; PF.k = ''; }))))); }
+      if (c.size > 1 || PF.b || !c.has('기타')) row('③ 출판사', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; PF.k = ''; }))))); }
     if (PF.all && (PF.s || PF.q)) row('종류', ['', '학생용', '교사용'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; }))));
     const q = h('input', 'w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-white'); q.type = 'search'; q.setAttribute('aria-label', 'PDF 이름으로 찾기'); q.placeholder = '이름으로 찾기 (예: 일차함수 · 본문분석지 3과) — 쓰고 Enter'; q.value = PF.q; q.onchange = () => safe(go(() => { PF.q = q.value.trim(); })); root.append(q);
     let list; const show = PF.s || PF.q;
