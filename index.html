@@ -1428,7 +1428,9 @@ function pdfDragSelect(shown, rows, boxes, onChange) {
    · 처음 한 번만 목록 전체를 읽어 두고 화면 안에서 거름. 학년이 저장되지 않은 파일은 이름에서 학년을 찾고, 그래도 없으면 맨 앞 "학년 없는 PDF"에 모음 */
 const PF = { all: null, g: '', s: '', b: '', k: '', q: '', sel: new Map(), n: 60 }, PF_GR = ['초등', '중1', '중2', '중3', '고1', '고2', '고3'];
 const PF_PUB = { '중2 수학': '비상' }; // 출판사가 적혀 있지 않은 파일의 출판사 (학원에서 쓰는 교과서)
-const PF_BOOK = ['CM논술', 'CM독서', 'CM워크북'], pfBook = p => { const n = String(p.name || '').normalize('NFC'); return PF_BOOK.find(b => p.subj === b || n.startsWith(b + '_')) || ''; }; // 학년과 따로 맨 위에 두는 CM 교재
+const PF_BOOK = ['CM논술', 'CM독서', 'CM워크북', '워드마스터'], pfBook = p => { const n = String(p.name || '').normalize('NFC'); return /워드마스터/.test(p.subj + n + String(p.relPath || '').normalize('NFC')) ? '워드마스터' : PF_BOOK.find(b => p.subj === b || n.startsWith(b + '_')) || ''; };
+const pfDir = p => { const d = String(p.relPath || '').normalize('NFC').split('/').filter(Boolean).slice(0, -1).filter(x => !/^(pdf|ppt|pptx)$/i.test(x)); return d.length ? d[d.length - 1] : ''; }; // 올릴 때의 폴더 이름
+const pfWm = p => { const m = /(중등|고등|수능)?[\s_]*(베이직|실력|고난도|기본|필수|심화|이디엄|숙어|완성)/.exec((p.name + ' ' + (p.relPath || '')).normalize('NFC')); return m ? ((m[1] || '') + ' ' + m[2]).trim() : pfDir(p) || '기타'; }; // 워드마스터는 DAY 번호만 적힌 파일이 많아 책 이름을 폴더에서도 찾음 // 학년과 따로 맨 위에 두는 CM 교재
 const pfLevel = p => { const n = String(p.name || '').normalize('NFC'), m = /^CM(?:논술|독서)_([EMH])(\d)/.exec(n); return m ? { E: '초등 ', M: '중등 ', H: '고등 ' }[m[1]] + m[1] + m[2] : (/^CM워크북_([가-힣]+편)([A-Z]\d)/.exec(n) || []).slice(1).join(' ') || '기타'; };
 const pfPart = p => (/_(본책|워크북|테스트|정답)$/.exec(String(p.name || '').normalize('NFC')) || [])[1] || '기타';
 const pfSq = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_·.,()\-~:/]/g, '');
@@ -1453,7 +1455,7 @@ async function pfLoad(force) {
   if (PF.all && !force) return;
   toast('PDF 목록을 읽는 중...');
   PF.all = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl)
-    .map(p => { const c = pfBook(p); return c ? { p, g: c, s: pfLevel(p), b: '', k: pfPart(p), t: pfSq(p.name) } : { p, g: pfGrade(p), s: pfSubj(p), b: pfPub(p), k: pfKind(p), t: pfSq(p.name) }; }).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
+    .map(p => { const c = pfBook(p); return c ? { p, g: c, s: c === '워드마스터' ? pfWm(p) : pfLevel(p), b: '', k: c === '워드마스터' ? '' : pfPart(p), t: pfSq(p.name) } : { p, g: pfGrade(p), s: pfSubj(p), b: pfPub(p), k: pfKind(p), t: pfSq(p.name) }; }).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
   toast('');
 }
 const pfRecent = () => { try { return JSON.parse(localStorage.getItem('pfRecent') || '[]'); } catch (_) { return []; } };
@@ -1495,11 +1497,11 @@ function pdfFinder() {
     const top = h('div', 'mb-2.5'), no = PF.all ? PF.all.filter(x => x.g === '-').length : 0;
     top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = ''; }), ' w-full text-left')); root.append(top);
     const isBook = PF_BOOK.includes(PF.g);
-    row('CM 교재', PF_BOOK.map(b => chip('📘 ' + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = ''; }))));
+    row('교재', PF_BOOK.map(b => chip('📘 ' + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = ''; }))));
     row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = ''; }))));
     if (PF.all && isBook) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const o = s => ({ 초: 0, 중: 1, 고: 2, 문: 3, 구: 4, 어: 5 })[s[0]] ?? 9;
       row('단계', [chip('전체', !PF.s, go(() => { PF.s = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko', { numeric: true })).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; })))));
-      row('종류', ['', '본책', '워크북', '테스트', '정답'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; })))); }
+      if (PF.g !== '워드마스터') row('종류', ['', '본책', '워크북', '테스트', '정답'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; })))); }
     if (PF.all && PF.g && !isBook) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const ord = ['영어', '수학', '국어', '과학', '사회', '한국사']; const o = s => { const i = ord.indexOf(s); return i < 0 ? (s === '기타' ? 99 : 50) : i; };
       row('② 과목', [...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = PF.k = ''; })))); }
     if (PF.all && PF.g && PF.s && !isBook) { const c = new Map(); pfFind('b').forEach(x => c.set(x.b, (c.get(x.b) || 0) + 1)); const o = b => b === '기타' ? 2 : b === 'CM자체교재' ? 1 : 0;
