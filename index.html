@@ -733,7 +733,7 @@ function drawContent() {
     if (files.length) tools.append(h('span', 'text-xs font-bold px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-600', '📄 PDF 있음 ' + yes + ' · 없음 ' + (files.length - yes)));
   }
   if (S.me.role === 'super' && S.folder !== 'PDFLIB' && S.folder !== 'F') tools.append(btn('🧹 PDF 연결 점검', 'bg-amber-500 hover:bg-amber-600 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pdfLinkCheck({ folder: S.folder, under: S.folderId })));
-  if (S.me.role === 'super' && S.folder !== 'PDFLIB' && S.folder !== 'F') tools.append(btn('📄 PDF 자동 연결', 'bg-rose-700 hover:bg-rose-800 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pdfAutoLink({ folder: S.folder, under: S.folderId })));
+  if (S.me.role === 'super' && S.folder !== 'PDFLIB' && S.folder !== 'F') tools.append(btn('📄 PDF 자동 연결', 'bg-rose-700 hover:bg-rose-800 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pdfAutoLink({ folder: S.folder, under: S.folderId })), btn('🧩 PDF 없는 앱만 연결', 'bg-sky-700 hover:bg-sky-800 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pdfAutoLink({ folder: S.folder, under: S.folderId }, { emptyOnly: true })));
   if (S.me.role === 'super' && sharedScoped()) tools.append(btn('🔗 선택 지점에 전체 공유 추가', 'bg-violet-600 hover:bg-violet-700 text-white text-xs px-3 py-2 rounded-xl font-bold', shareAll));
 
   // 탭
@@ -1067,7 +1067,8 @@ async function pdfLinkCheck(scope) {
   apps.forEach(a => {
     const linked = a.it.pdfLinks.map(id => pmap.get(id)).filter(p => p && !p.deleted).map(p => ({ p, m: alMatch(a.k, alKeys(p.name, [p.subj, p.grade, p.publisher], p)) }));
     const anyTitle = !a.k.lv && linked.some(x => x.m && x.m.th);
-    const bad = linked.filter(x => !x.m || (anyTitle && !x.m.th)).map(x => x.p); // 규칙에 어긋남, 또는 앱 레벨을 모를 때 단원 제목이 다른 것
+    const pk = pkApp(a.path, a.it.name || '');
+    const bad = linked.filter(x => !(pk && (pkPdf(x.p.name || '') || {}).k === pk.k)).filter(x => !x.m || (anyTitle && !x.m.th)).map(x => x.p); // 규칙에 어긋남, 또는 앱 레벨을 모를 때 단원 제목이 다른 것
     if (bad.length) rows.push({ a, bad, keep: linked.length - bad.length, on: true });
   });
   toast('');
@@ -1111,6 +1112,80 @@ async function alSave(todo, share) {
   toast(''); todo.forEach(r => { r.add = []; r.on = false; }); return nSh;
 }
 // scope: { folder, under } 그 폴더 아래 앱만 / { pdfIds } 새로 올린 PDF만 · opts.auto: 확실한 것은 바로 저장하고 나머지만 보여 줌
+/* ===== PDF 없는 앱만 연결: 교재마다 정해진 이름 규칙으로 짝 찾기 ===== */
+// 교재별 짝 열쇠: 앱(폴더 경로+이름)과 PDF 이름에서 같은 열쇠가 나오면 짝. kind: 개념|문제|'' , video: 영상
+const PK_RN={'Ⅰ':1,'Ⅱ':2,'Ⅲ':3,'Ⅳ':4,'Ⅴ':5,'Ⅵ':6,I:1,II:2,III:3,IV:4};
+const pkSq=s=>String(s).normalize('NFC').replace(/[\s_·.,()\-?!'’~:]/g,'');
+function pkApp(path,name){ const P=path.join(' > '), n=name.normalize('NFC').trim(); let m;
+  const video=/영상/.test(n), kind=/문제|워크북|확인체크/.test(n)&&!/개념학습\+문제/.test(n)?'문제':/개념|영상/.test(n)?'개념':'', r=(k,o)=>Object.assign({k,kind,video},o||{});
+  const num=(/^(\d{1,2})/.exec(n)||[])[1];
+  if((m=/CM주니어 > (파닉스|단어|패턴|문법쓰기)/.exec(P))){const u=/^U(\d{2})\s/.exec(n);return u&&r('jr:'+m[1]+':'+ +u[1],{kind:''});}
+  if((m=/CM논술\+한자 > (초등|중등|고등) (\d)단계/.exec(P))){const u=/^(\d+)회/.exec(n);return u&&r('ns:'+{초등:'E',중등:'M',고등:'H'}[m[1]]+m[2]+':'+ +u[1],{kind:''});}
+  if((m=/영문법17단계 > (\d+) /.exec(P))) return /6단계/.test(n)?r('g17w:'+ +m[1],{kind:''}):/개념/.test(n)?r('g17c:'+ +m[1],{kind:''}):null;
+  if((m=/출어패2단계 > (\d+)단원/.exec(P))) return r('cep:'+ +m[1]);
+  if((m=/교과서문법 > 중(\d) > (기출문제|문법문제 1000제)/.exec(P))) return r((m[2][0]=='기'?'gt:':'g1000:')+m[1],{kind:'',whole:1});
+  if((m=/수작 Starter (\d)/.exec(P))) return r('sj:'+m[1],{kind:'',whole:1});
+  // 수학
+  if(/중1 > 2학기 > 개념영상 \+ 문제풀이/.test(P)) return num&&r('m1s2:'+ +num,{kind:''});
+  if(/중1 > 1학기 > 개념영상 \+ 교과서/.test(P)) return num&&!video&&r('m1t:'+ +num,{kind:''});
+  if((m=/중1 > ([12])학기 > 쌍둥이/.exec(P))){const u=/^(\d+)강/.exec(n);return u&&r('m1u:'+ +u[1],{kind:'',chk:n});}
+  if(/미래엔 대수 > 쌍둥이/.test(P)) return num&&r('ds:'+ +num,{kind:''});
+  if(/미래엔 대수 > 교과서문제/.test(P)) return num&&r('dt:'+ +num,{kind:''});
+  if(/미래엔 미적분1/.test(P)) return num&&!video&&r('mj:'+ +num,{kind:''});
+  if((m=/(공통수학1 개념원리|개념원리 대수) > ([ⅠⅡⅢⅣ])-(\d)[^>]* > (\d+) /.exec(P))) return r((m[1][0]=='공'?'kw1:':'kwd:')+PK_RN[m[2]]+'-'+m[3]+'-'+ +m[4]);
+  if((m=/(공통수학[12])\s?교과서\s?변형문제/.exec(P))){const u=/^(\d\.\d)/.exec(n);return u&&r('kv:'+m[1]+':'+u[1],{kind:''});}
+  if((m=/공통수학1\s?(미래엔|비상) 교과서 문제풀이/.exec(P))) return PK_RN[n[0]]&&r('kt:'+m[1]+':'+PK_RN[n[0]],{kind:'',whole:1});
+  if((m=/기하 \(YBM[^>]* > ([ⅠⅡⅢ])/.exec(P))) return r('gh:'+PK_RN[m[1]],{whole:1});
+  // 국어
+  if(/중1\(미래엔 민\) > 2학기/.test(P)){const u=/^(\d+)강/.exec(n);return u&&r('k12:'+ +u[1],{kind:''});}
+  if((m=/중([12])\((?:미래엔 민|비상 박)\) > ([12])학기/.exec(P))){const u=/^(\d-\d{2})/.exec(n);return u&&r('kj:'+m[1]+'-'+m[2]+':'+u[1],{kind:''});}
+  if(/단원별 기출문제/.test(P)){const u=/^(\d+)\..*?(\d)회/.exec(n);return u&&r('kg:'+ +u[1]+':'+u[2],{kind:/정답/.test(n)?'답':'문'});}
+  if(/공통국어2미래엔/.test(P)){const u=/^(\d+)강/.exec(n);return u&&r('k2:'+ +u[1],{kind:''});}
+  if(/나비효과 > 문법/.test(P)){const u=/^(\d+)강/.exec(n);return u&&r('nb:'+ +u[1],{kind:''});}
+  if(/고1 > 공통국어1미래엔$/.test(P)){const u=/^(\d)-(\d)/.exec(n);return u&&!/산수유/.test(n)&&r('k1:'+u[1]+'-'+u[2]);}
+  // 과학·사회
+  if((m=/E\.과학 > 중([12])/.exec(P))){const u=/^(\d+)강/.exec(n);return u&&r('sm:'+m[1]+':'+ +u[1],{kind:''});}
+  if((m=/(미래엔통과1 > |^G ·전과목 내신 > )([ⅠⅡⅢ])\.[^>]* > (\d(?:-\d)?)\. (.*)/.exec(P))) return r('sc1:'+PK_RN[m[2]]+'-'+m[3],{t:pkSq(m[4])});
+  if((m=/미래엔 통사1 > ([ⅠⅡⅢⅣⅤ])\.[^>]* > (\d)\. (.*)/.exec(P))) return r('so1:'+PK_RN[m[1]]+'-'+m[2],{t:pkSq(m[3])});
+  if((m=/중1 > 미래엔 도덕 > ([ⅢⅣ])-(\d)/.exec(P))) return r('dd:'+PK_RN[m[1]]+'-'+m[2],{kind:''});
+  return null; }
+function pkPdf(n){ n=n.normalize('NFC'); let m; const kind=/문제/.test(n)?'문제':/개념/.test(n)?'개념':'', r=(k,kd,x)=>Object.assign({k,kind:kd===undefined?kind:kd},x||{});
+  if((m=/^CM주니어(파닉스|단어|패턴|문법쓰기)_U(\d+)(_\D[^_]*)?_(\d)_/.exec(n))) return r('jr:'+m[1]+':'+ +m[2],'',{part:m[4],named:!!m[3]});
+  if((m=/^CM논술_([EMH]\d)_U(\d+)(?:_(\D[^_]*))?_(\d)_/.exec(n))) return r('ns:'+m[1]+':'+ +m[2],'',{part:m[4],named:!!m[3]});
+  if((m=/^04_영문법_(\d+)단원/.exec(n))) return r('g17c:'+ +m[1],'');
+  if((m=/^0[57]_영문법_(\d+)단원_문법워크북/.exec(n))) return r('g17w:'+ +m[1],'');
+  if((m=/^0[45]_출어패_(\d+)단원/.exec(n))) return r('cep:'+ +m[1]);
+  if((m=/^중(\d)_기출유형문법/.exec(n))) return r('gt:'+m[1],'');
+  if((m=/^중(\d)문법1000제/.exec(n))) return r('g1000:'+m[1],'');
+  if((m=/^수작Starter(\d)/.exec(n))) return r('sj:'+m[1],'');
+  if((m=/^CM수학_M1S2_U(\d+)_(?:.*_)?(\d)_/.exec(n))) return r('m1s2:'+ +m[1],'',{part:m[2],named:1});
+  if((m=/^수학_중1_중1교과서문제_객관식_(\d+)_/.exec(n))) return r('m1t:'+ +m[1],'');
+  if((m=/^CM수학_중1교과서_U(\d+)(_\D[^_]*)?_(\d)_/.exec(n))) return r('m1u:'+ +m[1],'',{part:m[3],named:!!m[2]});
+  if((m=/^수학_고2_미래엔대수_객관식_(\d+)_/.exec(n))) return r('ds:'+ +m[1],'');
+  if((m=/^수학_고2_대수교과서문제_객관식_(\d+)_/.exec(n))) return r('dt:'+ +m[1],'');
+  if((m=/^수학_미적분1_미적분1교과서문제_?객관식_?(\d\d)/.exec(n))) return r('mj:'+ +m[1],'');
+  if((m=/^수학_(공통수학1|대수)_개념원리_([ⅠⅡⅢⅣ])-(\d)_(\d+)_/.exec(n))) return r((m[1]=='대수'?'kwd:':'kw1:')+PK_RN[m[2]]+'-'+m[3]+'-'+ +m[4],'문제');
+  if((m=/^(공통수학[12]) (\d\.\d) .*문제지|^(공통수학[12]) (\d\.\d) .*\d회/.exec(n))) return r('kv:'+(m[1]||m[3])+':'+(m[2]||m[4]),'');
+  if((m=/^수학_고1_공통수학1_(미래엔|비상)_(\d)_.*교과서문제/.exec(n))) return r('kt:'+m[1]+':'+m[2],'');
+  if((m=/^수학_고등_기하_YBM_(\d)단원/.exec(n))) return r('gh:'+m[1],'문제');
+  if((m=/^CM국어_M1S2_U(\d+)(_\D[^_]*)?_(\d)_/.exec(n))) return r('k12:'+ +m[1],'',{part:m[3],named:!!m[2]});
+  if((m=/^국어_중(\d-\d)_(\d-\d\d)_/.exec(n))||(m=/^CM국어_중(\d-\d)_U(\d-\d\d)_/.exec(n))) return r('kj:'+m[1]+':'+m[2],'');
+  if((m=/^CM국어_공통국어2문제풀이_U(\d+)(_\D[^_]*)?_(\d)회_(\d)_/.exec(n))) return r('kg:'+ +m[1]+':'+m[3],m[4]=='1'?'문':'답',{part:m[4],named:!!m[2],fix:/수정본/.test(n)});
+  if((m=/^CM국어_H1C2_U(\d+)(_\D[^_]*)?_(\d)_/.exec(n))) return r('k2:'+ +m[1],'',{part:m[3],named:!!m[2]});
+  if((m=/^나비효과_문법_(\d+)강/.exec(n))) return r('nb:'+ +m[1],'');
+  if((m=/^국어_고1_(\d)단원_(\d+)/.exec(n))) return r('k1:'+m[1]+'-'+ +m[2]);
+  if((m=/^CM과학_M(\d)_U(\d+)_(?:.*_)?(\d)_/.exec(n))) return r('sm:'+m[1]+':'+ +m[2],'',{part:m[3],named:1});
+  if((m=/^과학_고1_통합과학1_(I+)-(\d(?:-\d)?)_([^_]+)/.exec(n))) return r('sc1:'+PK_RN[m[1]]+'-'+m[2],undefined,{t:m[3]});
+  if((m=/^사회_고1_통합사회1_(I+|IV|V)-(\d)_([^_]+)/.exec(n))) return r('so1:'+({V:5}[m[1]]||PK_RN[m[1]])+'-'+m[2],undefined,{t:m[3]});
+  if((m=/^02_중2_미래엔도덕1_(\d-\d)단원/.exec(n))) return r('dd:'+m[1],'');
+  return null; }
+function pkPick(a,pdfs){ let c=pdfs.filter(p=>p.key&&p.key.k===a.k); const all=c.length;
+  c=c.filter(p=>!a.kind||!p.key.kind||a.kind===p.key.kind);
+  const vid=!c.length&&all>0&&a.video;
+  // 같은 부분(본책·워크북…)이 이름 있는 것과 없는 것 둘이면 제목이 적힌 것 하나만
+  const g=new Map(); c.forEach(p=>{const q=p.key.part?p.key.part+'|'+p.key.kind:'x'+p.name;const o=g.get(q);if(!o||(p.key.named&&!o.key.named)||(p.key.named===o.key.named&&p.key.fix&&!o.key.fix))g.set(q,p);});
+  return {c:[...g.values()],vid}; }
+
 async function pdfAutoLink(scope, opts) {
   if (S.me.role !== 'super') return;
   opts = opts || {};
@@ -1128,7 +1203,12 @@ async function pdfAutoLink(scope, opts) {
   const pdfs = pAll.map(p => ({ p, k: alKeys(p.name, [p.subj, p.grade, p.publisher], p) }));
   const byUnit = new Map(); pdfs.forEach(x => { if (x.k.unit == null) return; if (!byUnit.has(x.k.unit)) byUnit.set(x.k.unit, []); byUnit.get(x.k.unit).push(x); });
   const withTitle = pdfs.filter(x => x.k.title); // 단원 번호가 없는 앱은 단원 제목으로
-  const rows = apps.map(a => {
+  const liveIds = new Set(pAll.map(p => p.id)), pkPdfs = opts.emptyOnly ? pAll.map(p => ({ name: p.name, p, key: pkPdf(p.name || '') })) : [];
+  const rows = (opts.emptyOnly ? apps.filter(a => !(a.it.pdfLinks || []).some(id => liveIds.has(id))) : apps).map(a => {
+    if (opts.emptyOnly) { // 이름 규칙이 맞으면 확실(단원 PDF) / 검토(책 전체 PDF)
+      const key = pkApp(a.path, a.it.name || ''), got = key ? pkPick(key, pkPdfs).c.slice(0, 8) : [];
+      if (got.length) { const ps = got.map(x => x.p), sure = !key.whole; return { a, pick: ps, add: ps, why: '', sure, cls: sure ? 'sure' : 'check', on: sure }; }
+    }
     let cand = (a.k.unit != null ? (byUnit.get(a.k.unit) || []).concat(withTitle.filter(x => x.k.unit == null)) : a.k.title ? withTitle : []).map(x => ({ x, m: alMatch(a.k, x.k) })).filter(c => c.m);
     if (!a.k.lv && cand.some(c => c.m.th)) cand = cand.filter(c => c.m.th); // 앱 레벨을 모르면 단원 제목이 같은 PDF만
     const sure = cand.filter(c => c.m.sure), pick = (sure.length ? sure : cand).sort((u, v) => v.m.sc - u.m.sc).slice(0, 8);
@@ -1142,7 +1222,7 @@ async function pdfAutoLink(scope, opts) {
         else { const k = near.x.k, d = []; if (a.k.subj && k.subj && a.k.subj !== k.subj) d.push('과목 ' + a.k.subj + '≠' + k.subj); if (a.k.lv && k.lv && a.k.lv !== k.lv) d.push('학년·레벨 ' + a.k.lv + '≠' + k.lv); if (a.k.code && k.code && a.k.code !== k.code) d.push('교재 ' + a.k.code + '≠' + k.code); if (!(a.k.code && k.code) && a.k.pub && k.pub && a.k.pub !== k.pub) d.push('출판사 ' + a.k.pub + '≠' + k.pub); if (a.k.kind && k.kind && a.k.kind !== k.kind) d.push('종류 ' + a.k.kind + '≠' + k.kind); if (!d.length) d.push('이름이 비슷하지 않음');
           why = '가장 가까운 PDF: ' + near.x.p.name + ' (' + alTag(k) + ') — 다른 점: ' + d.join(', '); } }
     }
-    return { a, pick: pick.map(c => c.x.p), add, why, sure: sure.length > 0, cls: !pick.length ? 'none' : sure.length ? 'sure' : 'check', on: sure.length > 0 && add.length > 0 };
+    return { a, pick: pick.map(c => c.x.p), add, why, sure: sure.length > 0, cls: !pick.length ? 'none' : sure.length && !opts.emptyOnly ? 'sure' : 'check', on: sure.length > 0 && add.length > 0 && !opts.emptyOnly };
   });
   if (onlyP) { const used = new Set(rows.flatMap(r => r.pick.map(p => p.id))); var lonely = pAll.filter(p => !used.has(p.id)); for (let i = rows.length - 1; i >= 0; i--) if (!rows[i].pick.length) rows.splice(i, 1); }
   toast('');
@@ -1150,7 +1230,7 @@ async function pdfAutoLink(scope, opts) {
   if (opts.auto) { const todo = rows.filter(r => r.cls === 'sure' && r.add.length); if (todo.length) { autoSh = await alSave(todo, true); autoN = todo.length; } }
   if (opts.auto && !rows.some(r => r.cls === 'check' && r.add.length) && !(lonely && lonely.length)) { if (autoN) alert('새 PDF를 앱 ' + autoN + '개에 자동으로 연결했습니다.' + (autoSh ? ' (PDF ' + autoSh + '개 지점 공유)' : '')); else if (onlyP) alert('새 PDF와 짝이 되는 앱을 찾지 못했습니다. 앱 옆 "＋ PDF 추가"로 직접 연결하세요.'); if (S.view === 'content') drawContent(); return; }
   const cnt = c => rows.filter(r => r.cls === c).length, already = rows.filter(r => r.pick.length && !r.add.length).length;
-  const { bx, close } = pdfOverlay('🔗 앱에 PDF 자동 연결' + (onlyP ? ' · 새로 올린 PDF ' + pAll.length + '개' : scope ? ' · 이 폴더' : ' · 전체'));
+  const { bx, close } = pdfOverlay((opts.emptyOnly ? '🔗 PDF 없는 앱만 연결' : '🔗 앱에 PDF 자동 연결') + (onlyP ? ' · 새로 올린 PDF ' + pAll.length + '개' : scope ? ' · 이 폴더' : ' · 전체'));
   if (autoN) bx.append(h('div', 'text-sm font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-xl p-3 mb-2', '✅ 확실한 ' + autoN + '개는 이미 자동으로 연결했습니다.' + (autoSh ? ' (PDF ' + autoSh + '개 지점 공유)' : '') + ' 아래는 확인이 필요한 것입니다.'));
   if (lonely && lonely.length) bx.append(h('div', 'text-xs bg-slate-50 border border-slate-200 rounded-xl p-3 mb-2', '짝이 되는 앱을 못 찾은 새 PDF ' + lonely.length + '개: ' + lonely.slice(0, 8).map(p => p.name).join(', ') + (lonely.length > 8 ? ' …' : '') + ' — 앱 옆 "＋ PDF 추가"로 직접 연결하세요.'));
   bx.parentElement.querySelector('div').classList.replace('max-w-2xl', 'max-w-5xl');
@@ -1177,7 +1257,7 @@ async function pdfAutoLink(scope, opts) {
     info.textContent = '저장할 앱 ' + rows.filter(x => x.on).length + '개';
   };
   bx.append(fb, list); draw();
-  const shL = h('label', 'flex items-center gap-2 text-xs font-bold text-slate-700 pt-3'), shC = h('input'); shC.type = 'checkbox'; shC.checked = true;
+  const shL = h('label', 'flex items-center gap-2 text-xs font-bold text-slate-700 pt-3'), shC = h('input'); shC.type = 'checkbox'; shC.checked = !opts.emptyOnly;
   shL.append(shC, document.createTextNode('연결한 PDF를 그 앱이 공유된 지점에도 공유 (지점 원장·강사가 열 수 있게. PDF 자료실의 다른 공유는 그대로)')); bx.append(shL);
   const row = h('div', 'flex flex-wrap items-center gap-2 pt-3');
   row.append(info, h('span', 'flex-grow'), btn('💾 앱 목록 CSV', 'bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs px-3 py-2.5 rounded-xl font-bold', async () => {
