@@ -876,7 +876,7 @@ async function openPdfLinks(it) {
   const ok = docs.filter(d => d && d.exists && !d.data().deleted && d.data().pdfUrl).map(d => ({ id: d.id, ...d.data() })), miss = ids.length - ok.length, sup = S.me.role === 'super';
   const { bx, close } = pdfOverlay('📄 ' + it.name + ' · PDF ' + ok.length + '개');
   const saveLinks = async v => { await db.collection('items').doc(it.id).update({ pdfLinks: v }); it.pdfLinks = v; const x = S.items.find(i => i.id === it.id); if (x) x.pdfLinks = v; };
-  const again = async () => { close(); drawContent(); await openPdfLinks(it); };
+  const again = async () => { PF.all = null; close(); drawContent(); await openPdfLinks(it); };
   if (!ok.length) bx.append(h('p', 'text-sm text-slate-500 py-4 text-center', '열 수 있는 PDF가 없습니다.'));
   // 이름이 같은 PDF가 여러 개면(예: 수학 "교과서 문제") 번호·올린 날짜로 구분
   const dup = new Map(); ok.forEach(p => dup.set(p.name, (dup.get(p.name) || 0) + 1));
@@ -887,6 +887,10 @@ async function openPdfLinks(it) {
     r.append(btn(isPdf(p) ? '📄 열기·인쇄' : '📎 열기', 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs px-3 py-2 rounded-xl font-bold', async () => window.open(p.pdfUrl, '_blank', 'noopener')));
     if (sup) r.append(
       btn('✏️ 이름', B2, async () => { const n = (prompt('PDF 이름 바꾸기 (PDF 자료실에서도 바뀝니다)', p.name) || '').trim(); if (!n || n === p.name) return; await db.collection('items').doc(p.id).update({ name: n }); await again(); }),
+      btn('📂 학년·출판사 옮기기', B2, async () => { // 잘못 들어온 PDF: 맞는 자리로 옮기고, 원하면 이 앱에서 빼고 맞는 앱을 찾아 줌
+        if (!await pfMove([p])) return;
+        if (confirm('"' + p.name + '"를 옮겼습니다.\n\n이 앱("' + it.name + '")에 잘못 연결된 PDF인가요?\n확인을 누르면 이 앱에서만 빼고, 맞는 앱을 찾아 보여 줍니다. (PDF 파일은 그대로 남습니다)')) { await saveLinks((it.pdfLinks || []).filter(x => x !== p.id)); close(); drawContent(); await pdfAutoLink({ pdfIds: [p.id] }); } else { close(); await openPdfLinks(it); }
+      }),
       btn('↪ 다른 파일로 옮기기', B2, async () => { close(); await movePdfLink(it, p); }),
       btn('🔗 연결 풀기', B2, async () => { if (!confirm('"' + p.name + '"를 이 앱에서만 뺄까요?\n(PDF 파일은 PDF 자료실에 그대로 남습니다)')) return; await saveLinks((it.pdfLinks || []).filter(x => x !== p.id)); await again(); }),
       btn('🗑 PDF 삭제', 'bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs px-2.5 py-2 rounded-xl font-bold', async () => { if (!confirm('"' + p.name + '" PDF를 휴지통으로 옮길까요?\nPDF 자료실에서 빠지고, 이 PDF를 쓰는 다른 앱에서도 보이지 않습니다. (휴지통에서 30일 동안 복원할 수 있습니다)')) return; await db.collection('items').doc(p.id).update({ deleted: true, deletedAt: Date.now(), delRoot: p.id }); await saveLinks((it.pdfLinks || []).filter(x => x !== p.id)); await again(); }));
@@ -913,7 +917,7 @@ async function movePdfLink(from, p) {
       const v1 = (from.pdfLinks || []).filter(x => x !== p.id), v2 = [...new Set((a.pdfLinks || []).concat([p.id]))], b = db.batch();
       b.update(db.collection('items').doc(from.id), { pdfLinks: v1 }); b.update(db.collection('items').doc(a.id), { pdfLinks: v2 });
       if ((a.shared || []).some(x => !(p.shared || []).includes(x))) b.update(db.collection('items').doc(p.id), { shared: [...new Set((p.shared || []).concat(a.shared))] });
-      await b.commit(); from.pdfLinks = v1; a.pdfLinks = v2; close(); toast('"' + a.name + '" 옆으로 옮겼습니다.'); setTimeout(() => toast(''), 1500); drawContent();
+      await b.commit(); await pfFollow(pfPath(a), [p]); from.pdfLinks = v1; a.pdfLinks = v2; close(); toast('"' + a.name + '" 옆으로 옮겼습니다.'); setTimeout(() => toast(''), 1500); drawContent();
     })); list.append(r); });
   };
   q.oninput = draw; draw();
@@ -979,7 +983,7 @@ async function pickPdfLinks(it) {
   }); };
   const row = h('div', 'flex flex-wrap gap-2 pt-3');
   row.append(up, btn('📤 새 PDF 올려서 추가', 'w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold py-2.5 rounded-xl text-sm', async () => up.click()));
-  row.append(btn('저장', 'flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl', async () => { const v = [...sel]; await db.collection('items').doc(it.id).update({ pdfLinks: v });
+  row.append(btn('저장', 'flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl', async () => { const v = [...sel]; await db.collection('items').doc(it.id).update({ pdfLinks: v }); await pfFollow(pfPath(it), v.filter(id => !(it.pdfLinks || []).includes(id)).map(id => known.get(id)).filter(Boolean));
     for (const id of v) { const p = known.get(id); if (p && (it.shared || []).some(x => !(p.shared || []).includes(x))) { const sv = [...new Set((p.shared || []).concat(it.shared))]; await db.collection('items').doc(id).update({ shared: sv }); p.shared = sv; } } /* 앱이 공유된 지점에서도 열리게 */
     it.pdfLinks = v; const x = S.items.find(i => i.id === it.id); if (x) x.pdfLinks = v; close(); toast('저장했습니다.'); setTimeout(() => toast(''), 1200); drawContent(); }),
     btn('취소', 'flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl', async () => close()));
@@ -1109,6 +1113,7 @@ async function alSave(todo, share) {
     for (let i = 0; i < ch.length; i += 400) { toast('PDF 공유 중... ' + Math.min(i + 400, ch.length) + ' / ' + ch.length); const b = db.batch(); ch.slice(i, i + 400).forEach(x => { const v = [...x.s]; b.update(db.collection('items').doc(x.p.id), { shared: v }); x.p.shared = v; }); await b.commit(); }
     nSh = ch.length;
   }
+  for (const r of todo) if (r.add.length) await pfFollow(r.a.path.concat(r.a.it.name || ''), r.add);
   toast(''); todo.forEach(r => { r.add = []; r.on = false; }); return nSh;
 }
 // scope: { folder, under } 그 폴더 아래 앱만 / { pdfIds } 새로 올린 PDF만 · opts.auto: 확실한 것은 바로 저장하고 나머지만 보여 줌
@@ -1424,9 +1429,245 @@ function pdfDragSelect(shown, rows, boxes, onChange) {
     hd.onpointerup = hd.onpointercancel = e => { drag = null; cancelAnimationFrame(raf); try { hd.releasePointerCapture(e.pointerId); } catch (_) {} };
   });
 }
+/* ===== PDF 찾아서 인쇄: 학년 → 과목 → 출판사를 눌러 바로 찾고 열기·인쇄·묶어 인쇄 (본원, PDF 자료실 맨 위) =====
+   · 처음 한 번만 목록 전체를 읽어 두고 화면 안에서 거름. 학년이 저장되지 않은 파일은 이름에서 학년을 찾고, 그래도 없으면 맨 앞 "학년 없는 PDF"에 모음 */
+const PF = { all: null, g: '', s: '', b: '', k: '', q: '', sel: new Map(), n: 60 }, PF_GR = ['초등', '중1', '중2', '중3', '고1', '고2', '고3'];
+const PF_BS = /^(과학_)?(화학|생명과학|지구시스템과학|세포와물질대사|물질과_에너지|역학과_에너지)_/; // 고2 선택 과학 (비상)
+const PF_PUB = { '중3 수학': '비상', '중2 수학': '비상' }; // 출판사가 적혀 있지 않은 파일의 출판사 (학원에서 쓰는 교과서)
+const PF_BOOK = ['CM논술', 'CM독서', 'CM워크북', '워드마스터', '컴투맨', '모의고사', '테스트', '천일문', '학교별 기출문제'], pfBook = p => { const n = String(p.name || '').normalize('NFC'); return /왜답|일관성있는|출어패|^\d\d_영문법_\d+단원|^가다을|^전치사_그림책/.test(n) ? '컴투맨' : /^천일문|^어휘끝/.test(n) ? '천일문' : /^day\s?\d+$|^a전체_통합_단어시험/i.test(n) || /워드마스터/.test(p.subj + n + String(p.relPath || '').normalize('NFC')) ? '워드마스터' : PF_BOOK.slice(0, 4).find(b => p.subj === b || n.startsWith(b + '_')) || ''; };
+const pfDir = p => { const d = String(p.relPath || '').normalize('NFC').split('/').filter(Boolean).slice(0, -1).filter(x => !/^(pdf|ppt|pptx)$/i.test(x)); return d.length ? d[d.length - 1] : ''; }; // 올릴 때의 폴더 이름
+const pfWm = p => { if (!/워드마스터/.test((p.subj + p.name + (p.relPath || '')).normalize('NFC'))) return /통합_단어시험/.test(p.name.normalize('NFC')) ? '통합 단어시험' : 'DAY 단어 (책 이름 없음)'; const m = /(중등|고등|수능)?[\s_]*(베이직|실력|고난도|기본|필수|심화|이디엄|숙어|완성)/.exec((p.name + ' ' + (p.relPath || '')).normalize('NFC')); return m ? ((m[1] || '') + ' ' + m[2]).trim() : pfDir(p) || '기타'; }; // 워드마스터는 DAY 번호만 적힌 파일이 많아 책 이름을 폴더에서도 찾음 // 학년과 따로 맨 위에 두는 CM 교재
+const pfLevel = p => { const n = String(p.name || '').normalize('NFC'), m = /^CM(?:논술|독서)_([EMH])(\d)/.exec(n); return m ? { E: '초등 ', M: '중등 ', H: '고등 ' }[m[1]] + m[1] + m[2] : (/^CM워크북_([가-힣]+편)([A-Z]\d)/.exec(n) || []).slice(1).join(' ') || '기타'; };
+const pfPart = p => (/_(본책|워크북|테스트|정답)$/.exec(String(p.name || '').normalize('NFC')) || [])[1] || '기타';
+const pfSq = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_·.,()\-~:/]/g, '');
+const PF_SCH = /^(onam|jingeon|common|integrated|koreanhistory|tonghapsahoe)/i; // 영어로 이름 붙은 고등 시험지
+function pfGrade(p) { // 이름에 적힌 학년이 먼저, 없으면 저장된 학년
+  const n = String(p.name || '').normalize('NFC'), m = (/(?:^|[^가-힣])(초|중|고)\s?([1-6])(?!\d)/.exec(n) || []).slice(1).join('') || (/^어람중_중([1-3])/.test(n) ? '중' + n[5] : '');
+  if (m) return m[0] === '초' ? '초등' : m;
+  if (/^진건고시험/.test(n)) return '고2'; // 2025 고2 2학기 중간 수학2
+  if (PF_SCH.test(n) || /^나비효과_문법|공통(수학|영어|국어)|통합(과학|사회)|한국사/.test(n)) return '고1';
+  if (/(^|_|\s)대수(_|교과서|\s)|미적분1|영어\s?(I|Ⅰ)(?![IⅠ])/.test(n) || PF_BS.test(n) || /고_물리학/.test(n)) return '고2';
+  return /^(초|중|고)[1-6]$/.test(p.grade || '') ? (p.grade[0] === '초' ? '초등' : p.grade) : '-';
+}
+function pfSubj(p) {
+  const n = String(p.name || '').normalize('NFC'), e = PF_SCH.test(n) ? n.toLowerCase() : '';
+  if (e) return /koreanhistory|history/.test(e) ? '한국사' : /korean/.test(e) ? '국어' : /english/.test(e) ? '영어' : /math/.test(e) ? '수학' : /science/.test(e) ? '과학' : '사회';
+  if (/^진건고시험/.test(n)) return '수학';
+  if (p.subj && !/^(기타|모의고사|주간평가)$/.test(p.subj)) return p.subj;
+  if (PF_BS.test(n) || /physics|물리학/i.test(n)) return '과학';
+  return /이상기|소영순|이병민|조수경|민병천|오선영|박준언|영문법|영어|CamScanner 2026\. 09\. 10\. 16\.15|구문워크북|어휘끝|천일문/.test(n) ? '영어' : /한국사/.test(n) ? '한국사' : /사회|도덕/.test(n) ? '사회' : /수학|대수|미적분|기하/.test(n) ? '수학' : /국어|문학|독서|화법|나비효과/.test(n) ? '국어' : /과학|화학/.test(n) ? '과학' : /^day\s?\d|단어|voca|어휘/i.test(n) ? '단어' : '기타';
+}
+const pfMaker = t => PUBLISHERS.concat('해냄', '씨마스', '교학사', '리베르').find(v => v !== 'CM자체교재' && t.toLowerCase().includes(v.toLowerCase())) || ({ 이상기: '천재', 소영순: '천재', 조수경: '천재', 이병민: '동아', 민병천: '능률', 오선영: '능률', 박준언: 'YBM' })[(/이상기|소영순|조수경|이병민|민병천|오선영|박준언/.exec(t) || [])[0]] || '';
+function pfPub(p) { // 출판사: 저장된 것 → 이름 속 출판사(저자) → CM교재·교재 이름 → 기타
+  const n = String(p.name || '').normalize('NFC');
+  if (PF_SCH.test(n) || /오남고|진건고|어람중|^CamScanner 2026\. 09\. 10\. 16\.15/.test(n)) return /onam|오남/i.test(n) ? '오남고 시험' : /jingeon|진건/i.test(n) ? '진건고 시험' : /어람중|^CamScanner/.test(n) ? '어람중 시험' : '학교 시험';
+  const w = p.publisher && !/^(기타|CM자체교재|정답지|모의고사)$|^\d+모$|TEST/i.test(p.publisher) ? p.publisher : ''; // 저장된 출판사 ("공통영어1 천재조" → 천재)
+  if (w) return PUBLISHERS.find(v => w.toLowerCase().includes(v.toLowerCase())) || w;
+  const x = /해냄/.test(n) ? '해냄' : /^공통수학1\.3단원/.test(n) ? '미래엔' : /통합(과학|사회)1|극갈래와의만남|서사갈래와의만남|서정갈래와의만남|(^|_)대수_교과서문제/.test(n) ? '미래엔' : PF_BS.test(n) ? '비상' : /NE(민병천|오선영)/.test(n) ? '능률' : pfMaker(n); if (x) return x;
+  return /동형\s?모의고사/.test(n) ? '동형모의고사' : /^\d\d_영문법_/.test(n) ? '영문법17단계' : /영어 말하기 대회/.test(n) ? '말하기 대회' : /패턴영문법|문법1000제|기출유형문법|교과서10종|한권으로끝내는|동사현재형|의문사|과거시제/.test(n) ? '문법 교재' : /개념원리/.test(n) ? '개념원리' : /워드마스터/.test(n) ? '워드마스터' : p.publisher === 'CM자체교재' || /(^|_)CM/.test(n) ? 'CM자체교재' : PF_PUB[pfGrade(p) + ' ' + pfSubj(p)] || '기타';
+}
+const pfKind = p => /교사용|선생님용|정답(?!\s?포함)|해설/.test(String(p.name || '').normalize('NFC')) ? '교사용' : '학생용';
+// 컴투맨: CM왜답·일관성 있는 영문법·출어패 → 단계나 종류
+function pfCome(n) {
+  if (/^가다을|^전치사/.test(n)) return [/^가다을/.test(n) ? '가다을' : '전치사 그림책', ''];
+  if (/^\d\d_영문법_/.test(n)) return ['영문법 17단계', (/개념학습|문제풀이|문법워크북/.exec(n) || ['기타'])[0]];
+  if (/왜답/.test(n)) return ['CM왜답', ((/_L(\d)/.exec(n) || [])[1] || '') + '권'];
+  return /일관성있는/.test(n) ? ['일관성 있는 영문법', (/^(문법개념|복습워크북|구문워크북)/.exec(n) || ['기타'])[0]] : ['출어패', (/개념학습|문제풀이/.exec(n) || ['기타'])[0]];
+}
+// 모의고사: 학년 → 월. 동형모의고사는 과목 안에도 그대로 나옴
+function pfMock(p) {
+  const n = String(p.name || '').normalize('NFC'), g = pfGrade(p);
+  let m = /_(2\d)(0[1-9]|1[0-2])_/.exec(n); if (m) return { s: g, b: '20' + m[1] + '년 ' + +m[2] + '월' };
+  if (/동형|어람중.*모의/.test(n)) return { s: g, b: '동형모의고사', both: true };
+  if (!/모의고사|학력평가|\d모(_|$)/.test(n) && p.subj !== '모의고사' && !/^\d+모$/.test(p.publisher || '')) return null;
+  m = /(20\d\d)[-년_\s]*(\d{1,2})?\s?(?:월|모)?/.exec(n); const mon = (/(?:^|[^\d고중초])(\d{1,2})\s?(?:월|모(?=_|$|의))/.exec(n) || /20\d\d-(\d{1,2})/.exec(n) || /^(\d+)모$/.exec(p.publisher || '') || [])[1];
+  const up = +(p.ts || p.createdAt || 0), y = m ? m[1] : up > 1.6e12 ? String(new Date(up).getFullYear()) : ''; // 연도가 안 적혀 있으면 올린 해
+  return { s: g, b: mon ? (y ? y + '년 ' : '') + +mon + '월' : '월 없음' };
+}
+// 테스트: 레벨테스트 · 주간테스트 · 일일테스트 · (주간평가 묶음의) 단어테스트 → 학년·과목·출판사
+function pfTest(p) {
+  const n = String(p.name || '').normalize('NFC');
+  return /레벨\s?테스트/.test(n) ? '레벨테스트' : /주간\s?(평가|테스트|test)/i.test(n) ? '주간테스트' : /일일\s?(평가|테스트|test)/i.test(n) ? '일일테스트' : p.subj === '주간평가' && /단어\s?test/i.test(n) ? '단어테스트' : '';
+}
+// 학교별 기출문제: 학교 → 학년·과목
+function pfPast(p) {
+  const n = String(p.name || '').normalize('NFC');
+  return /^jingeon|^진건고시험/i.test(n) ? '진건고' : /^onam/i.test(n) ? '오남고' : /^CamScanner 2026\. 09\. 10\. 16\.15/.test(n) ? '어람중' : PF_SCH.test(n) ? '학교 이름 없음' : '';
+}
+function pfClass(p) {
+  const n = String(p.name || '').normalize('NFC'), t = pfSq(p.name), c = pfBook(p), mk = pfMock(p);
+  if (p.mv && p.mv.g) { const g = p.mv.g; return [{ p, g, s: p.mv.s || '기타', b: p.mv.b || '', k: PF_BOOK.indexOf(g) > 2 || !PF_BOOK.includes(g) ? (g === '워드마스터' ? '' : pfKind(p)) : pfPart(p), t }]; } // 직접 옮긴 것
+  if (c === '컴투맨') { const [s, b] = pfCome(n); return [{ p, g: c, s, b, k: pfKind(p), t }]; }
+  if (c === '천일문') return [{ p, g: c, s: /^천일문/.test(n) ? '천일문' : '어휘끝 블랙', b: '', k: pfKind(p), t }];
+  if (c) return [{ p, g: c, s: c === '워드마스터' ? pfWm(p) : pfLevel(p), b: '', k: c === '워드마스터' ? '' : pfPart(p), t }];
+  const o = { p, g: pfGrade(p), s: pfSubj(p), b: pfPub(p), k: pfKind(p), t }, te = pfTest(p);
+  if (o.b === '기타') o.b = '출판사 없음';
+  const tr = te ? [{ p, g: '테스트', s: te, b: (mk ? [o.g, '모의고사'] : [o.g, o.s, o.b]).filter(v => v && !/^(-|기타|출판사 없음)$/.test(v)).join(' '), k: o.k, t, dup: !!mk }] : [];
+  if (te && !mk) return tr;
+  const ps = pfPast(p); // 학년을 모르는 기출은 맨 위 항목에만, 아는 것은 학년 안에서도 보임
+  if (ps) return (o.g === '-' ? [] : [o]).concat({ p, g: '학교별 기출문제', s: ps, b: [o.g, o.s].filter(v => v !== '-').join(' '), k: o.k, t, dup: o.g !== '-' });
+  return mk ? (mk.both ? [o] : []).concat([{ p, g: '모의고사', s: mk.s === '-' ? '학년 없음' : mk.s, b: mk.b, k: pfKind(p), t, dup: !!mk.both }], tr) : [o];
+}
+// 이름으로 학년·과목·출판사를 모르는 PDF는 연결된 앱(들어 있는 폴더)의 것을 따름. lk… 칸에만 적고 원래 값은 그대로 둠
+const pfNo = v => !v || /^(기타|학년무관)$/.test(v);
+function pfHint(path, p) {
+  const t = path.filter(Boolean).join(' / ').normalize('NFC'), u = {}, g = /(초|중|고)\s?[1-6](?!\d)/.exec(t), sb = /한국사|영어|수학|국어|과학|사회/.exec(t), pb = pfMaker(t), c = pfClass(p)[0];
+  if (pfBook(p)) return u;
+  if (g && pfNo(p.grade) && pfGrade(p) === '-') u.lkGrade = g[0].replace(/\s/g, '');
+  if (sb && pfNo(p.subj) && pfSubj(p) === '기타') u.lkSubj = sb[0];
+  if (pb && pfNo(p.publisher) && (c.b === '출판사 없음' || c.b === '기타')) u.lkPub = pb;
+  return u;
+}
+async function pfFollow(path, ps) { // 앱에 연결할 때: 모르는 칸을 그 앱의 폴더에서 채움 (실패해도 연결은 그대로)
+  PF.all = null;
+  for (const p of ps) { const u = pfHint(path, p); if (Object.keys(u).length) try { await db.collection('items').doc(p.id).update(u); Object.assign(p, u); } catch (_) {} }
+}
+const pfPath = it => { const by = new Map(S.items.map(i => [i.id, i])), out = [it.name || '']; let x = it.parentId && by.get(it.parentId), n = 0; while (x && n++ < 30) { out.unshift(x.name || ''); x = x.parentId && by.get(x.parentId); } return [(FOLDERS.find(f => f.id === it.folder) || {}).name || ''].concat(out); };
+const pfBuild = ps => { PF.all = ps.flatMap(pfClass).map(x => { x.r = [x.p.name, x.g, x.s, x.b, x.k].join(' ').normalize('NFC').toLowerCase(); x.t = pfSq(x.r); return x; }).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true })); };
+async function pfLoad(force) {
+  if (PF.all && !force) return;
+  toast('PDF 목록을 읽는 중...');
+  const get = q => q.get().then(r => r.docs.map(d => ({ id: d.id, ...d.data() })));
+  let docs; try { docs = await get(db.collection('items').where('pdfUrl', '>', '')); } catch (_) { docs = await get(db.collection('items').where('folder', '==', 'PDFLIB')); } // 전체를 못 읽으면 자료실만
+  const learn = new Set(FOLDERS.filter(f => f.kind !== 'mgmt').map(f => f.id));
+  docs = docs.filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl && learn.has(i.folder) && (!i.branchId || i.branchId === S.viewBranch) && !/^(27학년\s?진건고vs오남고|오남고$)/.test(String(i.name || '').normalize('NFC')));
+  const dir = new Map(), up = async id => { if (!dir.has(id)) { const d = await db.collection('items').doc(id).get().catch(() => null); dir.set(id, d && d.exists ? d.data() : null); } return dir.get(id); };
+  for (const p of docs) if (p.folder !== 'PDFLIB' && !p.pdfLib) { // 학습 폴더에 바로 올린 PDF: 들어 있는 폴더 이름으로 과목·학년·출판사를 정함
+    const path = [(FOLDERS.find(f => f.id === p.folder) || {}).name || '']; let id = p.parentId, n = 0; while (id && n++ < 30) { const d = await up(id); if (!d) break; path.push(d.name || ''); id = d.parentId; }
+    Object.assign(p, pfHint(path, p));
+  }
+  PF.all = docs.map(p => ({ ...p, subj: pfNo(p.subj) && p.lkSubj || p.subj, grade: pfNo(p.grade) && p.lkGrade || p.grade, publisher: pfNo(p.publisher) && p.lkPub || p.publisher }));
+  pfBuild(PF.all);
+  toast('');
+}
+const pfRecent = () => { try { return JSON.parse(localStorage.getItem('pfRecent') || '[]'); } catch (_) { return []; } };
+const pfSeen = ps => { try { const ids = ps.map(p => p.id); localStorage.setItem('pfRecent', JSON.stringify(ids.concat(pfRecent().filter(x => !ids.includes(x))).slice(0, 10))); } catch (_) {} };
+// 찾을 말: 띄어 쓴 낱말이 모두 들어 있으면 찾음. "1과·8강·3월"은 숫자까지 맞아야 함(01과는 되고 11과는 안 됨)
+const PF_UNIT = /(\d+)\s*(과|강|단원|회|권|번|월|학기)/;
+const pfWords = q => q.normalize('NFC').toLowerCase().replace(new RegExp(PF_UNIT.source, 'g'), ' $1$2 ').split(/\s+/).map(w => { const m = new RegExp('^' + PF_UNIT.source + '$').exec(w); return m ? new RegExp('(^|\\D)0*' + +m[1] + '\\s*' + m[2]) : pfSq(w); }).filter(Boolean);
+const pfFind = skip => { const w = pfWords(PF.q); return PF.all.filter(x => (PF.g ? x.g === PF.g : !x.dup) && (skip === 's' || !PF.s || x.s === PF.s) && (skip || !PF.b || x.b === PF.b) && (skip || !PF.k || x.k === PF.k) && w.every(t => t.test ? t.test(x.r) : x.t.includes(t))); };
+// 인쇄: 파일을 받아 이 화면에서 인쇄 창을 띄움. 여러 개는 하나로 합침. 받을 수 없으면 새 창으로 열도록 안내
+async function pfPrint(list) {
+  const pdfs = list.filter(isPdf); if (!pdfs.length) return alert('인쇄할 PDF를 먼저 고르세요. (PPT는 열기만 됩니다)');
+  if (pdfs.length > 30) return alert('한 번에 30개까지 묶어 인쇄할 수 있습니다. 지금 ' + pdfs.length + '개를 골랐습니다.');
+  let blob;
+  try {
+    const bufs = [];
+    for (let i = 0; i < pdfs.length; i++) { toast('인쇄 준비 중... ' + (i + 1) + ' / ' + pdfs.length); const r = await fetch(pdfs[i].pdfUrl); if (!r.ok) throw new Error('받기 실패'); bufs.push(await r.arrayBuffer()); }
+    if (bufs.length === 1) blob = new Blob(bufs, { type: 'application/pdf' });
+    else {
+      if (!window.PDFLib) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+      const out = await PDFLib.PDFDocument.create();
+      for (const b of bufs) { const d = await PDFLib.PDFDocument.load(b, { ignoreEncryption: true }); (await out.copyPages(d, d.getPageIndices())).forEach(x => out.addPage(x)); }
+      blob = new Blob([await out.save()], { type: 'application/pdf' });
+    }
+  } catch (e) {
+    toast(''); const { bx } = pdfOverlay('열어서 인쇄하기');
+    bx.append(h('p', 'text-sm text-slate-700 mb-2', '바로 인쇄할 수 없는 파일입니다. 아래에서 열고 Ctrl+P를 눌러 인쇄하세요.'));
+    pdfs.forEach(p => bx.append(btn('📄 ' + p.name, 'w-full text-left bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs px-3 py-2.5 rounded-xl font-bold mb-1.5 break-all', async () => { pfSeen([p]); window.open(p.pdfUrl, '_blank', 'noopener'); }))); return;
+  }
+  toast(''); pfSeen(pdfs);
+  const old = document.getElementById('pf-frame'); if (old) { URL.revokeObjectURL(old.src); old.remove(); }
+  const f = document.createElement('iframe'); f.id = 'pf-frame'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+  f.onload = () => setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (_) { window.open(f.src, '_blank'); } }, 300);
+  f.src = URL.createObjectURL(blob); document.body.append(f);
+}
+/* PDF 옮기기: 잘못 나뉜 PDF를 고른 학년·과목·출판사(또는 맨 위 항목)로. 학년으로 옮기면 자료실 폴더도 함께 옮기고, 학습 폴더에 바로 올린 PDF는 그 폴더에 두고 찾는 자리만 바꿈 */
+function pfMoveDialog(list) {
+  return new Promise(res => {
+    const { ov, bx } = pdfOverlay('📂 ' + (list.length === 1 ? '"' + list[0].name + '"' : 'PDF ' + list.length + '개') + ' 옮기기'), now = list.length === 1 ? pfClass(list[0])[0] : null;
+    const T = { g: '', s: '', b: '' }, end = v => { ov.remove(); res(v); }, body = h('div'); ov.onclick = e => { if (e.target === ov) end(null); };
+    if (now) bx.append(h('p', 'text-xs text-slate-500 mb-3', '지금 자리: ' + [now.g === '-' ? '학년 없음' : now.g, now.s, now.b].filter(Boolean).join(' › ')));
+    const chip = (t, on, f) => { const b = btn(t, 'text-sm px-3 py-2 rounded-xl font-bold border ' + (on ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-white hover:bg-indigo-100 text-slate-700 border-slate-300'), async () => { f(); draw(); }); b.setAttribute('aria-pressed', on); return b; };
+    const row = (t, vals, key, free) => {
+      const d = h('div', 'mb-3'), w = h('div', 'flex flex-wrap gap-2'); d.append(h('div', 'text-xs font-bold text-slate-500 mb-1.5', t), w);
+      vals.forEach(v => w.append(chip(v, T[key] === v, () => { T[key] = v; if (key === 'g') T.s = T.b = ''; if (key === 's') T.b = ''; })));
+      if (free) { const i = h('input', 'p-2 border border-slate-300 rounded-xl text-sm w-36'); i.placeholder = '직접 쓰기'; i.setAttribute('aria-label', t + ' 직접 쓰기'); i.value = T[key] && !vals.includes(T[key]) ? T[key] : ''; i.onchange = () => { const v = i.value.trim().replace(/[\\/]/g, ''); if (v) { T[key] = v; if (key === 's') T.b = ''; draw(); } }; w.append(i); }
+      body.append(d);
+    };
+    const have = (key, f) => [...new Set((PF.all || []).filter(f).map(x => x[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true }));
+    const draw = () => {
+      body.innerHTML = ''; row('① 학년', PF_GR, 'g'); row('또는 맨 위 항목', PF_BOOK, 'g');
+      const gr = PF_GR.includes(T.g), uniq = a => [...new Set(a)];
+      if (gr) { row('② 과목', uniq(['영어', '수학', '국어', '과학', '사회', '한국사'].concat(have('s', x => x.g === T.g).filter(v => v !== '기타'))), 's', true); if (T.s) row('③ 출판사', uniq(have('b', x => x.g === T.g && x.s === T.s && x.b !== '기타').concat(PUBLISHERS, '출판사 없음')), 'b', true); }
+      else if (T.g) { const ss = have('s', x => x.g === T.g); row('② 나눔', T.g === '모의고사' ? uniq(PF_GR.slice(1).concat(ss)) : ss, 's', true); const bs = T.s ? have('b', x => x.g === T.g && x.s === T.s) : []; if (bs.length || (T.s && /모의고사|테스트|기출/.test(T.g))) row(T.g === '모의고사' ? '③ 월 (예: 2027년 3월)' : '③ 작은 나눔 (안 골라도 됨)', bs, 'b', true); }
+      const ok = gr ? T.g && T.s && T.b : T.g && T.s, r = h('div', 'flex flex-wrap gap-2 pt-2');
+      const go = btn(ok ? '"' + [T.g, T.s, T.b].filter(Boolean).join(' › ') + '"(으)로 옮기기' : '옮길 곳을 고르세요', 'flex-1 min-w-[12rem] text-white font-bold py-3 rounded-xl ' + (ok ? 'bg-indigo-700 hover:bg-indigo-800' : 'bg-slate-300'), async () => { if (ok) end({ ...T }); }); go.disabled = !ok; r.append(go);
+      if (list.some(p => p.mv)) r.append(btn('↩ 저절로 나뉜 자리로', B2, async () => end('auto')));
+      r.append(btn('취소', 'bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 px-5 rounded-xl', async () => end(null))); body.append(r);
+    };
+    bx.append(body); draw();
+  });
+}
+async function pfMove(list) { // 옮겼으면 true
+  if (!list.length) { alert('옮길 PDF를 먼저 고르세요.'); return false; }
+  await pfLoad(); const t = await pfMoveDialog(list); if (!t) return false;
+  const D = firebase.firestore.FieldValue.delete(), save = async (ps, v) => { for (let i = 0; i < ps.length; i += 400) { const b = db.batch(); ps.slice(i, i + 400).forEach(p => b.update(db.collection('items').doc(p.id), { mv: v })); await b.commit(); } };
+  toast('옮기는 중...');
+  if (t === 'auto') { await save(list, D); list.forEach(p => { delete p.mv; }); }
+  else {
+    const lib = PF_GR.includes(t.g) ? list.filter(p => p.folder === 'PDFLIB') : [], rest = list.filter(p => !lib.includes(p)), by = new Map();
+    lib.forEach(p => { const gr = t.g === '초등' ? (/^초[1-6]$/.test(p.grade || '') ? p.grade : '초등') : t.g; by.set(gr, (by.get(gr) || []).concat(p)); });
+    for (const [grade, ps] of by) { const pub = t.b === '출판사 없음' ? '기타' : t.b; await pdfMoveTo(ps, { subj: t.s, grade, pub }, t); ps.forEach(p => Object.assign(p, { subj: t.s, grade, publisher: pub })); }
+    await save(rest, t); list.forEach(p => { p.mv = { ...t }; });
+  }
+  const ch = new Map(list.map(p => [p.id, p])); if (PF.all) pfBuild([...new Map(PF.all.map(x => [x.p.id, ch.get(x.p.id) || x.p])).values()]);
+  toast('PDF ' + list.length + '개를 옮겼습니다.'); setTimeout(() => toast(''), 2000); return true;
+}
+function pdfFinder() {
+  const root = h('div', 'mb-5 p-4 bg-indigo-50 border border-indigo-200 rounded-2xl');
+  const chip = (t, on, f, x) => { const b = btn(t, 'text-sm px-3.5 py-2 rounded-xl font-bold border ' + (on ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-white hover:bg-indigo-100 text-slate-700 border-slate-300') + (x || ''), f); b.setAttribute('aria-pressed', on); return b; };
+  const draw = () => {
+    root.innerHTML = ''; const go = f => async () => { await pfLoad(); f(); PF.n = 60; draw(); };
+    const hd = h('div', 'flex items-center gap-2 mb-3'); hd.append(h('h3', 'font-bold text-indigo-900 flex-grow', '🖨 PDF 찾아서 인쇄'), btn('처음으로', B2, async () => { PF.g = PF.s = PF.b = PF.k = PF.q = ''; PF.n = 60; draw(); }), btn('🔄 목록 새로 읽기', B2, async () => { await pfLoad(true); draw(); })); root.append(hd);
+    // 맨 위 제목 찾기: 무엇을 골라 두었든 전체 PDF에서 찾음
+    const tw = h('div', 'flex gap-2 mb-3'), tq = h('input', 'flex-grow min-w-0 p-3 border-2 border-indigo-400 rounded-xl text-base font-bold bg-white'); tq.type = 'search'; tq.setAttribute('aria-label', '제목으로 바로 찾기'); tq.placeholder = '🔍 제목으로 바로 찾기 (예: 능률민 1과 본문분석)'; tq.value = PF.g ? '' : PF.q;
+    const tgo = go(() => { PF.g = PF.s = PF.b = PF.k = ''; PF.q = tq.value.trim(); }); tq.onchange = () => { if (tq.value.trim() || !PF.g) safe(tgo); };
+    tw.append(tq, btn('찾기', 'shrink-0 bg-indigo-700 hover:bg-indigo-800 text-white text-sm px-5 rounded-xl font-bold', tgo)); root.append(tw);
+    const row = (t, els) => { const d = h('div', 'flex flex-wrap items-center gap-2 mb-2.5'); d.append(h('span', 'text-xs font-bold text-slate-500 w-14 shrink-0', t), ...els); root.append(d); };
+    const top = h('div', 'mb-2.5'), no = PF.all ? PF.all.filter(x => x.g === '-').length : 0;
+    top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = PF.q = ''; }), ' w-full text-left')); if (!PF.all || no) root.append(top);
+    const isBook = PF_BOOK.includes(PF.g), two = ['컴투맨', '모의고사', '테스트', '천일문', '학교별 기출문제'].includes(PF.g), full = PF.g === '워드마스터';
+    row('교재', PF_BOOK.map(b => chip((/모의고사|테스트|기출/.test(b) ? '📝 ' : '📘 ') + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = PF.q = ''; }))));
+    row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = PF.q = ''; }))));
+    if (PF.all && isBook) {
+      const cnt1 = (key, f) => { const c = new Map(); pfFind(f).forEach(x => c.set(x[key], (c.get(x[key]) || 0) + 1)); return [...c]; }, o = s => ({ 초: 0, 중: 1, 고: 2, 문: 3, 구: 4, 어: 5, C: 6, 일: s[1] === '일' ? 12 : 7, 출: 8, 영: 9, 레: 10, 주: 11 })[s[0]] ?? 13;
+      const mo = v => { const m = /(?:(\d+)년 )?(\d+)월/.exec(v); return m ? (+m[1] || 9000) * 100 + +m[2] : /^동형/.test(v) ? 999998 : /없음|기타/.test(v) ? 999999 : 0; };
+      const nm = full ? '책·폴더' : /컴투맨|천일문/.test(PF.g) ? '└ 책' : PF.g === '학교별 기출문제' ? '└ 학교' : PF.g === '모의고사' ? '└ 학년' : two ? '└ 종류' : '단계';
+      row(nm, (two ? [] : [chip('전체', !PF.s, go(() => { PF.s = ''; }))]).concat(cnt1('s', 's').sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko', { numeric: true })).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = ''; })))));
+      if (two && PF.s && cnt1('b', 'b').some(x => x[0])) row(PF.g === '모의고사' ? '└ 월' : /테스트|기출/.test(PF.g) ? '└ 과목' : '└ 나눔', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat(cnt1('b', 'b').sort((a, b) => mo(a[0]) - mo(b[0]) || a[0].localeCompare(b[0], 'ko', { numeric: true })).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; })))));
+      if (two ? PF.s : !full) row(two ? '구분' : '종류', (two ? ['', '학생용', '교사용'] : ['', '본책', '워크북', '테스트', '정답']).map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; }))));
+    }
+    if (PF.all && PF.g && !isBook) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const ord = ['영어', '수학', '국어', '과학', '사회', '한국사']; const o = s => { const i = ord.indexOf(s); return i < 0 ? (s === '기타' ? 99 : 50) : i; };
+      row('② 과목', [...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = PF.k = ''; })))); }
+    if (PF.all && PF.g && PF.s && !isBook) { const c = new Map(); pfFind('b').forEach(x => c.set(x.b, (c.get(x.b) || 0) + 1)); const o = b => b === '기타' ? 2 : b === 'CM자체교재' ? 1 : 0;
+      if (c.size > 1 || PF.b || !c.has('기타')) row('③ 출판사', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; PF.k = ''; }))))); }
+    if (PF.all && (PF.s || PF.q) && !isBook) row('종류', ['', '학생용', '교사용'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; }))));
+    const q = h('input', 'w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-white'); q.type = 'search'; q.setAttribute('aria-label', '고른 것 안에서 찾기'); q.placeholder = '지금 고른 것 안에서 찾기 (예: 일차함수) — 쓰고 Enter'; q.value = PF.q; q.onchange = () => safe(go(() => { PF.q = q.value.trim(); })); if (PF.g) root.append(q);
+    let list; const show = PF.s || PF.q || isBook;
+    if (show && PF.all) list = pfFind(); else if (PF.all && !PF.g) { const by = new Map(PF.all.map(x => [x.p.id, x])); list = pfRecent().map(id => by.get(id)).filter(Boolean); } else list = [];
+    if (!PF.all) { root.append(h('p', 'text-xs text-slate-500 mt-3', '제목을 쓰거나 학년을 누르면 PDF 목록이 나옵니다.')); return; }
+    const cnt = h('span', 'text-xs font-bold text-slate-600 flex-grow'), setCnt = () => { cnt.textContent = (show ? list.length + '개 찾음' : !PF.g ? '최근 연 PDF' : '과목을 고르세요') + (PF.sel.size ? ' · ' + PF.sel.size + '개 고름' : ''); };
+    const bar = h('div', 'flex flex-wrap items-center gap-2 mt-3 mb-2'); bar.append(cnt);
+    if (show && list.length) bar.append(btn('보이는 것 모두 고르기', B2, async () => { list.slice(0, PF.n).forEach(x => PF.sel.set(x.p.id, x.p)); draw(); }));
+    bar.append(btn('고르기 취소', B2, async () => { PF.sel.clear(); draw(); }), btn('📂 고른 것 옮기기', B2, async () => { if (await pfMove([...PF.sel.values()])) { PF.sel.clear(); draw(); } }), btn('🖨 고른 것 묶어 인쇄', 'bg-indigo-700 hover:bg-indigo-800 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pfPrint([...PF.sel.values()]))); setCnt(); root.append(bar);
+    if (show && !list.length) root.append(h('div', 'text-center py-8 text-slate-400 font-medium text-sm', '맞는 PDF가 없습니다. 낱말을 줄여 보세요.' + (PF.g ? ' 맨 위 칸에 쓰면 전체에서 찾습니다.' : '') + ''));
+    const box = h('div', 'space-y-1.5');
+    list.slice(0, PF.n).forEach(x => {
+      const r = h('div', 'p-2.5 bg-white border border-slate-200 rounded-xl flex flex-wrap items-center gap-2'), lb = h('label', 'flex items-center gap-2.5 flex-grow min-w-0 basis-60 cursor-pointer'), c = h('input'); c.type = 'checkbox'; c.style.width = c.style.height = '18px'; c.className = 'shrink-0'; c.checked = PF.sel.has(x.p.id);
+      c.onchange = () => { if (c.checked) PF.sel.set(x.p.id, x.p); else PF.sel.delete(x.p.id); setCnt(); };
+      const t = h('div', 'min-w-0'); t.append(h('div', 'text-sm font-bold text-slate-700 break-all', (isPdf(x.p) ? '📄 ' : '📊 ') + x.p.name), h('div', 'text-[11px] text-slate-500', [x.g === '-' ? '학년 없음' : x.g, x.s, x.b, x.k].filter(Boolean).join(' · '))); lb.append(c, t);
+      r.append(lb, btn('열기', B2, async () => { pfSeen([x.p]); window.open(x.p.pdfUrl, '_blank', 'noopener'); })); if (isPdf(x.p)) r.append(btn('🖨 인쇄', B1, () => pfPrint([x.p]))); r.append(btn('📂 옮기기', B2, async () => { if (await pfMove([x.p])) draw(); })); box.append(r);
+    });
+    root.append(box);
+    if (list.length > PF.n) root.append(btn('더 보기 (' + (list.length - PF.n) + '개 남음)', 'w-full mt-2 bg-white hover:bg-indigo-100 border border-slate-300 text-slate-700 text-sm py-2.5 rounded-xl font-bold', async () => { PF.n += 60; draw(); }));
+  };
+  draw(); if (!PF.all && (PF.g || PF.q)) safe(async () => { await pfLoad(); draw(); }); return root;
+}
 function drawPdfLib() {
   const box = $('view-pdflib'); box.innerHTML = '';
   box.append(h('h2', 'text-xl font-bold text-slate-800 mb-1', '📚 PDF 자료실'));
+  box.append(pdfFinder(), h('h3', 'font-bold text-slate-700 mb-1', '올리기·공유·정리'));
   box.append(h('p', 'text-xs text-slate-500 mb-3', 'PDF·PPT를 올리면 "과목 > 학년 > 출판사" 폴더로 자동 정리됩니다. 과목·학년·출판사를 고르면 그 자료만 불러오므로, 자료가 아무리 많아도 화면이 느려지지 않습니다. 학생에게는 보이지 않고, 공유한 지점의 선생님만 볼 수 있습니다.'));
   const bar = h('div', 'flex flex-wrap gap-2 mb-3 items-center'), fd = h('input'), fi = h('input');
   fd.type = 'file'; fd.multiple = true; fd.setAttribute('webkitdirectory', ''); fd.className = 'hidden'; fi.type = 'file'; fi.multiple = true; fi.accept = '.pdf,.pptx,application/pdf'; fi.className = 'hidden';
@@ -1545,6 +1786,7 @@ async function pdfBulkUpload(files, quiet) { // quiet: 앱에 PDF 추가할 때 
   };
   await Promise.all([work(), work(), work()]);
   toast(''); await loadPdfLib(); drawPdfLib();
+  PF.all = null; // 새로 올린 PDF가 찾기 목록에도 나오게 다시 읽음 (앱 옆에서 올린 것도)
   if (quiet) { if (fail.length) alert('올리지 못했습니다: ' + fail.join(', ')); return; }
   if (okIds.length) setTimeout(() => safe(() => pdfAutoLink({ pdfIds: okIds }, { auto: true })), 300); // 새로 올린 PDF를 앱에 자동 연결
   alert('자료 ' + (todo.length - fail.length) + '개를 올렸습니다.' + (fail.length ? '\n\n올리지 못한 파일 ' + fail.length + '개:\n' + fail.slice(0, 10).join('\n') + (fail.length > 10 ? '\n…' : '') + '\n(같은 폴더를 다시 올리면 못 올린 파일만 이어서 올라갑니다)' : '') + '\n\n올린 자료는 처음에 미공유입니다. 목록에서 골라 "일괄 공유"를 눌러 주세요.');
@@ -1581,7 +1823,7 @@ async function pdfRename(it) {
   if (!n || n === it.name) return;
   const ext = extOf(it.fileName || '') || 'pdf';
   await db.collection('items').doc(it.id).update({ name: n, fileName: n + '.' + ext });
-  it.name = n; it.fileName = n + '.' + ext; drawPdfLib();
+  it.name = n; it.fileName = n + '.' + ext; PF.all = null; drawPdfLib();
 }
 function pdfMoveDialog(list) {
   return new Promise(res => {
@@ -1600,11 +1842,15 @@ function pdfMoveDialog(list) {
 async function pdfMove(list) {
   const t = await pdfMoveDialog(list); if (!t) return;
   if (list.length > 1 && !confirm('선택한 자료 ' + list.length + '개를 "' + t.subj + ' > ' + t.grade + ' > ' + t.pub + '" 폴더로 옮길까요?')) return;
-  toast('옮기는 중...'); const made = new Set(), d1 = await pdfEnsureDir(made, 'PDFLIB', [t.subj], null), d2 = await pdfEnsureDir(made, 'PDFLIB', [t.subj, t.grade], d1), d3 = await pdfEnsureDir(made, 'PDFLIB', [t.subj, t.grade, t.pub], d2), br = new Set();
+  toast('옮기는 중...'); const g = /^초[1-6]$/.test(t.grade) ? '초등' : t.grade;
+  await pdfMoveTo(list, t, PF_GR.includes(g) ? { g, s: t.subj, b: pfNo(t.pub) ? '출판사 없음' : t.pub } : firebase.firestore.FieldValue.delete());
+  PL.sel.clear(); PF.all = null; await pdfCalcOpts(); await loadPdfFiles(); toast(''); drawPdfLib();
+}
+async function pdfMoveTo(list, t, mv) { // 자료실 폴더(과목 > 학년 > 출판사)로 옮기고, 찾기 화면의 자리(mv)도 같이 적음
+  const made = new Set(), d1 = await pdfEnsureDir(made, 'PDFLIB', [t.subj], null), d2 = await pdfEnsureDir(made, 'PDFLIB', [t.subj, t.grade], d1), d3 = await pdfEnsureDir(made, 'PDFLIB', [t.subj, t.grade, t.pub], d2), br = new Set();
   list.forEach(i => (i.shared || []).forEach(x => br.add(x)));
-  for (let i = 0; i < list.length; i += 400) { const b = db.batch(); list.slice(i, i + 400).forEach(it => b.update(db.collection('items').doc(it.id), { folder: 'PDFLIB', parentId: d3, tabId: 'video', subj: t.subj, grade: t.grade, publisher: t.pub })); await b.commit(); }
+  for (let i = 0; i < list.length; i += 400) { const b = db.batch(); list.slice(i, i + 400).forEach(it => b.update(db.collection('items').doc(it.id), { folder: 'PDFLIB', parentId: d3, tabId: 'video', subj: t.subj, grade: t.grade, publisher: t.pub, mv })); await b.commit(); }
   if (br.size) for (const id of [d1, d2, d3]) { const ref = db.collection('items').doc(id), d = await ref.get(), cur = d.data().shared || [], add = [...br].filter(x => !cur.includes(x)); if (add.length) await ref.update({ shared: cur.concat(add), pathOnly: (d.data().pathOnly || []).concat(add) }); }
-  PL.sel.clear(); await pdfCalcOpts(); await loadPdfFiles(); toast(''); drawPdfLib();
 }
 
 /* 이전 위치(영어·수학·국어 폴더 안)에 올라간 자료를 별도 "PDF·PPT 자료" 폴더로 옮김 — 파일은 다시 올리지 않고 위치만 바꿈 */
@@ -1793,7 +2039,7 @@ $('pdf-input').onchange = e => {
     await ref.put(file, { contentType: isF ? (file.type || 'application/octet-stream') : 'application/pdf' });
     const url = await ref.getDownloadURL();
     await db.collection('items').add({ ...baseItem(), name: S.pdfTitle, type: 'file', pdfUrl: url, pdfPath: ref.fullPath, fileName: file.name });
-    toast(''); await renderContent();
+    PF.all = null; toast(''); await renderContent();
   });
 };
 /* ===== HTML 학습 자료 (Gemini 등에서 만든 페이지를 우리 사이트에 직접 보관) ===== */
@@ -2054,13 +2300,14 @@ async function renameItem(it) {
   const n = prompt('새 이름:', it.name); if (!n || !n.trim()) return;
   const upd = { name: n.trim() };
   if (it.linkUrl) { const u = safeUrl((prompt('웹/링크 주소:', it.linkUrl) || '').trim()); if (!u) return alert('올바른 http(s) 주소를 입력하세요.'); upd.linkUrl = u; }
-  await db.collection('items').doc(it.id).update(upd); await renderContent();
+  await db.collection('items').doc(it.id).update(upd); PF.all = null; await renderContent();
 }
 async function deleteItem(it) {
   if (!confirm('"' + it.name + '" ' + (it.type === 'folder' ? '폴더와 하위 자료를 모두 ' : '') + '휴지통으로 옮길까요?\n(휴지통에서 30일 동안 복원할 수 있습니다)')) return;
   const ids = new Set(); const walk = id => { ids.add(id); S.items.forEach(i => { if (i.parentId === id) walk(i.id); }); }; walk(it.id);
   const targets = S.items.filter(i => ids.has(i.id)), now = Date.now();
   for (let i = 0; i < targets.length; i += 400) { const b = db.batch(); targets.slice(i, i + 400).forEach(t => b.update(db.collection('items').doc(t.id), { deleted: true, deletedAt: now, delRoot: it.id })); await b.commit(); }
+  PF.all = null;
   await renderContent();
 }
 async function purgeItems(arr) {
@@ -2091,7 +2338,7 @@ async function renderTrash() {
     b.append(btn('↩ 복원', B1, async () => {
       if (r.parentId && docs.some(x => x.id === r.parentId)) return alert('상위 폴더가 휴지통에 있습니다. 상위 폴더를 먼저 복원하세요.');
       const t = live.filter(x => x.delRoot === r.id), D = firebase.firestore.FieldValue.delete();
-      for (let i = 0; i < t.length; i += 400) { const bt = db.batch(); t.slice(i, i + 400).forEach(x => bt.update(db.collection('items').doc(x.id), { deleted: false, deletedAt: D, delRoot: D })); await bt.commit(); }
+      for (let i = 0; i < t.length; i += 400) { const bt = db.batch(); t.slice(i, i + 400).forEach(x => bt.update(db.collection('items').doc(x.id), { deleted: false, deletedAt: D, delRoot: D })); PF.all = null; await bt.commit(); }
       toast('복원했습니다.'); setTimeout(() => toast(''), 1500); await renderTrash();
     }), btn('완전 삭제', 'bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs px-2.5 py-2 rounded-xl font-bold', async () => {
       if (!confirm('"' + r.name + '"을(를) 완전히 삭제할까요? 되돌릴 수 없습니다.')) return;
