@@ -1504,7 +1504,7 @@ function pfClass(p) {
 async function pfLoad(force) {
   if (PF.all && !force) return;
   toast('PDF 목록을 읽는 중...');
-  PF.all = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl && !/^27학년\s?진건고vs오남고/.test(String(i.name || '').normalize('NFC')))
+  PF.all = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl && !/^(27학년\s?진건고vs오남고|오남고$)/.test(String(i.name || '').normalize('NFC')))
     .flatMap(pfClass).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
   toast('');
 }
@@ -1545,7 +1545,7 @@ function pdfFinder() {
     const hd = h('div', 'flex items-center gap-2 mb-3'); hd.append(h('h3', 'font-bold text-indigo-900 flex-grow', '🖨 PDF 찾아서 인쇄'), btn('처음으로', B2, async () => { PF.g = PF.s = PF.b = PF.k = PF.q = ''; PF.n = 60; draw(); }), btn('🔄 목록 새로 읽기', B2, async () => { await pfLoad(true); draw(); })); root.append(hd);
     const row = (t, els) => { const d = h('div', 'flex flex-wrap items-center gap-2 mb-2.5'); d.append(h('span', 'text-xs font-bold text-slate-500 w-14 shrink-0', t), ...els); root.append(d); };
     const top = h('div', 'mb-2.5'), no = PF.all ? PF.all.filter(x => x.g === '-').length : 0;
-    top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = ''; }), ' w-full text-left')); root.append(top);
+    top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = ''; }), ' w-full text-left')); if (!PF.all || no) root.append(top);
     const isBook = PF_BOOK.includes(PF.g), two = ['컴투맨', '모의고사', '테스트', '천일문', '학교별 기출문제'].includes(PF.g), full = PF.g === '워드마스터';
     row('교재', PF_BOOK.map(b => chip((/모의고사|테스트|기출/.test(b) ? '📝 ' : '📘 ') + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = ''; }))));
     row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = ''; }))));
