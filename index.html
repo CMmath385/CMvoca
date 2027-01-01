@@ -1216,7 +1216,10 @@ function gbApp(path,name){ if(!/본문 ?분석|지문 ?분석/.test(name.normali
 const mtN=s=>s.normalize('NFC').replace(/[\s_·.,()\-~:/]/g,''), MT_SAME={'1유리수와순환소수식의계산':'수활북Ⅰ유리수와식의계산','2일차부등식연립방정식':'수활북Ⅱ부등식과연립방정식','3일차함수그래프':'수활북Ⅲ일차함수','4삼각형사각형의성질':'4단원중대단원수학익힘','6단원전체중대단원수학익힘':'61중대단원수학익힘'};
 function mtPdf(n){ const m=/^수학_(중\d)_([12]학기)_교과서문제_(.+?)(?:_교사용정답풀이)?_A4가로/.exec(n.normalize('NFC')); return m?['수학',m[1],m[2],mtN(m[3])].join('|'):null; }
 function mtApp(path,name){ const m=/CM중등 > (중\d) > ([12]학기) > 교과서문제$/.exec(path.join(' > ').normalize('NFC')); if(!m)return null; const k=mtN(name); return ['수학',m[1],m[2],MT_SAME[k]||k].join('|'); }
-const fxPdf=n=>gbPdf(n)||mtPdf(n), fxApp=(path,name)=>gbApp(path,name)||mtApp(path,name); // 이름이 정해진 PDF의 짝 열쇠
+// 고등 기하(YBM 류희찬) 교과서문제: 대단원(Ⅰ~Ⅲ)+소단원 번호(또는 전체·마무리)로 '문제풀이' 앱과 짝 (개념영상에는 잇지 않음)
+const gmPdf=n=>{ const m=/^수학_고2_기하_YBM류희찬_교과서문제_([ⅠⅡⅢ])_.*?(?:_(\d)_|(전체)|(마무리))/.exec(n.normalize('NFC')); return m?'기하|'+m[1]+'|'+(m[2]||m[3]||m[4]):null; };
+const gmApp=(path,name)=>{ const m=/기하 ?\(YBM 류희찬\) > ([ⅠⅡⅢ])/.exec(path.join(' > ').normalize('NFC')), n=name.normalize('NFC'); if(!m||!/문제풀이$/.test(n))return null; const k=/^(\d)\./.exec(n); return '기하|'+m[1]+'|'+(k?k[1]:/마무리/.test(n)?'마무리':/^[ⅠⅡⅢ]/.test(n)?'전체':'?'); };
+const fxPdf=n=>gbPdf(n)||mtPdf(n)||gmPdf(n), fxApp=(path,name)=>gbApp(path,name)||mtApp(path,name)||gmApp(path,name); // 이름이 정해진 PDF의 짝 열쇠
 function pkPick(a,pdfs){ if(/^so1:/.test(a.k)&&a.kind==='문제'&&!pdfs.some(p=>p.key&&p.key.k===a.k)) a=Object.assign(a,{k:'so1w',whole:1}); let c=pdfs.filter(p=>p.key&&p.key.k===a.k&&(!a.nums||(p.key.nums||[]).some(x=>a.nums.includes(x)))); const all=c.length;
   c=c.filter(p=>!a.kind||!p.key.kind||a.kind===p.key.kind);
   const vid=!c.length&&all>0&&a.video;
