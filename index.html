@@ -1505,12 +1505,15 @@ async function pfLoad(force) {
   if (PF.all && !force) return;
   toast('PDF 목록을 읽는 중...');
   PF.all = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl && !/^(27학년\s?진건고vs오남고|오남고$)/.test(String(i.name || '').normalize('NFC')))
-    .flatMap(pfClass).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
+    .flatMap(pfClass).map(x => { x.r = [x.p.name, x.g, x.s, x.b, x.k].join(' ').normalize('NFC').toLowerCase(); x.t = pfSq(x.r); return x; }).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
   toast('');
 }
 const pfRecent = () => { try { return JSON.parse(localStorage.getItem('pfRecent') || '[]'); } catch (_) { return []; } };
 const pfSeen = ps => { try { const ids = ps.map(p => p.id); localStorage.setItem('pfRecent', JSON.stringify(ids.concat(pfRecent().filter(x => !ids.includes(x))).slice(0, 10))); } catch (_) {} };
-const pfFind = skip => { const w = PF.q.split(/\s+/).map(pfSq).filter(Boolean); return PF.all.filter(x => (PF.g ? x.g === PF.g : !x.dup) && (skip === 's' || !PF.s || x.s === PF.s) && (skip || !PF.b || x.b === PF.b) && (skip || !PF.k || x.k === PF.k) && w.every(t => x.t.includes(t))); };
+// 찾을 말: 띄어 쓴 낱말이 모두 들어 있으면 찾음. "1과·8강·3월"은 숫자까지 맞아야 함(01과는 되고 11과는 안 됨)
+const PF_UNIT = /(\d+)\s*(과|강|단원|회|권|번|월|학기)/;
+const pfWords = q => q.normalize('NFC').toLowerCase().replace(new RegExp(PF_UNIT.source, 'g'), ' $1$2 ').split(/\s+/).map(w => { const m = new RegExp('^' + PF_UNIT.source + '$').exec(w); return m ? new RegExp('(^|\\D)0*' + +m[1] + '\\s*' + m[2]) : pfSq(w); }).filter(Boolean);
+const pfFind = skip => { const w = pfWords(PF.q); return PF.all.filter(x => (PF.g ? x.g === PF.g : !x.dup) && (skip === 's' || !PF.s || x.s === PF.s) && (skip || !PF.b || x.b === PF.b) && (skip || !PF.k || x.k === PF.k) && w.every(t => t.test ? t.test(x.r) : x.t.includes(t))); };
 // 인쇄: 파일을 받아 이 화면에서 인쇄 창을 띄움. 여러 개는 하나로 합침. 받을 수 없으면 새 창으로 열도록 안내
 async function pfPrint(list) {
   const pdfs = list.filter(isPdf); if (!pdfs.length) return alert('인쇄할 PDF를 먼저 고르세요. (PPT는 열기만 됩니다)');
@@ -1544,7 +1547,7 @@ function pdfFinder() {
     root.innerHTML = ''; const go = f => async () => { await pfLoad(); f(); PF.n = 60; draw(); };
     const hd = h('div', 'flex items-center gap-2 mb-3'); hd.append(h('h3', 'font-bold text-indigo-900 flex-grow', '🖨 PDF 찾아서 인쇄'), btn('처음으로', B2, async () => { PF.g = PF.s = PF.b = PF.k = PF.q = ''; PF.n = 60; draw(); }), btn('🔄 목록 새로 읽기', B2, async () => { await pfLoad(true); draw(); })); root.append(hd);
     // 맨 위 제목 찾기: 무엇을 골라 두었든 전체 PDF에서 찾음
-    const tw = h('div', 'flex gap-2 mb-3'), tq = h('input', 'flex-grow min-w-0 p-3 border-2 border-indigo-400 rounded-xl text-base font-bold bg-white'); tq.type = 'search'; tq.setAttribute('aria-label', '제목으로 바로 찾기'); tq.placeholder = '🔍 제목으로 바로 찾기 (예: 나비효과)'; tq.value = PF.g ? '' : PF.q;
+    const tw = h('div', 'flex gap-2 mb-3'), tq = h('input', 'flex-grow min-w-0 p-3 border-2 border-indigo-400 rounded-xl text-base font-bold bg-white'); tq.type = 'search'; tq.setAttribute('aria-label', '제목으로 바로 찾기'); tq.placeholder = '🔍 제목으로 바로 찾기 (예: 능률민 1과 본문분석)'; tq.value = PF.g ? '' : PF.q;
     const tgo = go(() => { PF.g = PF.s = PF.b = PF.k = ''; PF.q = tq.value.trim(); }); tq.onchange = () => { if (tq.value.trim() || !PF.g) safe(tgo); };
     tw.append(tq, btn('찾기', 'shrink-0 bg-indigo-700 hover:bg-indigo-800 text-white text-sm px-5 rounded-xl font-bold', tgo)); root.append(tw);
     const row = (t, els) => { const d = h('div', 'flex flex-wrap items-center gap-2 mb-2.5'); d.append(h('span', 'text-xs font-bold text-slate-500 w-14 shrink-0', t), ...els); root.append(d); };
