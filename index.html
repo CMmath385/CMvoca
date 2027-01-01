@@ -1543,12 +1543,16 @@ function pdfFinder() {
   const draw = () => {
     root.innerHTML = ''; const go = f => async () => { await pfLoad(); f(); PF.n = 60; draw(); };
     const hd = h('div', 'flex items-center gap-2 mb-3'); hd.append(h('h3', 'font-bold text-indigo-900 flex-grow', '🖨 PDF 찾아서 인쇄'), btn('처음으로', B2, async () => { PF.g = PF.s = PF.b = PF.k = PF.q = ''; PF.n = 60; draw(); }), btn('🔄 목록 새로 읽기', B2, async () => { await pfLoad(true); draw(); })); root.append(hd);
+    // 맨 위 제목 찾기: 무엇을 골라 두었든 전체 PDF에서 찾음
+    const tw = h('div', 'flex gap-2 mb-3'), tq = h('input', 'flex-grow min-w-0 p-3 border-2 border-indigo-400 rounded-xl text-base font-bold bg-white'); tq.type = 'search'; tq.setAttribute('aria-label', '제목으로 바로 찾기'); tq.placeholder = '🔍 제목으로 바로 찾기 (예: 나비효과)'; tq.value = PF.g ? '' : PF.q;
+    const tgo = go(() => { PF.g = PF.s = PF.b = PF.k = ''; PF.q = tq.value.trim(); }); tq.onchange = () => { if (tq.value.trim() || !PF.g) safe(tgo); };
+    tw.append(tq, btn('찾기', 'shrink-0 bg-indigo-700 hover:bg-indigo-800 text-white text-sm px-5 rounded-xl font-bold', tgo)); root.append(tw);
     const row = (t, els) => { const d = h('div', 'flex flex-wrap items-center gap-2 mb-2.5'); d.append(h('span', 'text-xs font-bold text-slate-500 w-14 shrink-0', t), ...els); root.append(d); };
     const top = h('div', 'mb-2.5'), no = PF.all ? PF.all.filter(x => x.g === '-').length : 0;
-    top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = ''; }), ' w-full text-left')); if (!PF.all || no) root.append(top);
+    top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = PF.q = ''; }), ' w-full text-left')); if (!PF.all || no) root.append(top);
     const isBook = PF_BOOK.includes(PF.g), two = ['컴투맨', '모의고사', '테스트', '천일문', '학교별 기출문제'].includes(PF.g), full = PF.g === '워드마스터';
-    row('교재', PF_BOOK.map(b => chip((/모의고사|테스트|기출/.test(b) ? '📝 ' : '📘 ') + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = ''; }))));
-    row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = ''; }))));
+    row('교재', PF_BOOK.map(b => chip((/모의고사|테스트|기출/.test(b) ? '📝 ' : '📘 ') + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = PF.q = ''; }))));
+    row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = PF.q = ''; }))));
     if (PF.all && isBook) {
       const cnt1 = (key, f) => { const c = new Map(); pfFind(f).forEach(x => c.set(x[key], (c.get(x[key]) || 0) + 1)); return [...c]; }, o = s => ({ 초: 0, 중: 1, 고: 2, 문: 3, 구: 4, 어: 5, C: 6, 일: s[1] === '일' ? 12 : 7, 출: 8, 영: 9, 레: 10, 주: 11 })[s[0]] ?? 13;
       const mo = v => { const m = /(?:(\d+)년 )?(\d+)월/.exec(v); return m ? (+m[1] || 9000) * 100 + +m[2] : /^동형/.test(v) ? 999998 : /없음|기타/.test(v) ? 999999 : 0; };
@@ -1562,15 +1566,15 @@ function pdfFinder() {
     if (PF.all && PF.g && PF.s && !isBook) { const c = new Map(); pfFind('b').forEach(x => c.set(x.b, (c.get(x.b) || 0) + 1)); const o = b => b === '기타' ? 2 : b === 'CM자체교재' ? 1 : 0;
       if (c.size > 1 || PF.b || !c.has('기타')) row('③ 출판사', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; PF.k = ''; }))))); }
     if (PF.all && (PF.s || PF.q) && !isBook) row('종류', ['', '학생용', '교사용'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; }))));
-    const q = h('input', 'w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-white'); q.type = 'search'; q.setAttribute('aria-label', 'PDF 이름으로 찾기'); q.placeholder = '이름으로 찾기 (예: 일차함수 · 본문분석지 3과) — 쓰고 Enter'; q.value = PF.q; q.onchange = () => safe(go(() => { PF.q = q.value.trim(); })); root.append(q);
+    const q = h('input', 'w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-white'); q.type = 'search'; q.setAttribute('aria-label', '고른 것 안에서 찾기'); q.placeholder = '지금 고른 것 안에서 찾기 (예: 일차함수) — 쓰고 Enter'; q.value = PF.q; q.onchange = () => safe(go(() => { PF.q = q.value.trim(); })); if (PF.g) root.append(q);
     let list; const show = PF.s || PF.q || isBook;
     if (show && PF.all) list = pfFind(); else if (PF.all && !PF.g) { const by = new Map(PF.all.map(x => [x.p.id, x])); list = pfRecent().map(id => by.get(id)).filter(Boolean); } else list = [];
-    if (!PF.all) { root.append(h('p', 'text-xs text-slate-500 mt-3', '학년을 누르거나 이름을 쓰면 PDF 목록이 나옵니다.')); return; }
+    if (!PF.all) { root.append(h('p', 'text-xs text-slate-500 mt-3', '제목을 쓰거나 학년을 누르면 PDF 목록이 나옵니다.')); return; }
     const cnt = h('span', 'text-xs font-bold text-slate-600 flex-grow'), setCnt = () => { cnt.textContent = (show ? list.length + '개 찾음' : !PF.g ? '최근 연 PDF' : '과목을 고르세요') + (PF.sel.size ? ' · ' + PF.sel.size + '개 고름' : ''); };
     const bar = h('div', 'flex flex-wrap items-center gap-2 mt-3 mb-2'); bar.append(cnt);
     if (show && list.length) bar.append(btn('보이는 것 모두 고르기', B2, async () => { list.slice(0, PF.n).forEach(x => PF.sel.set(x.p.id, x.p)); draw(); }));
     bar.append(btn('고르기 취소', B2, async () => { PF.sel.clear(); draw(); }), btn('🖨 고른 것 묶어 인쇄', 'bg-indigo-700 hover:bg-indigo-800 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pfPrint([...PF.sel.values()]))); setCnt(); root.append(bar);
-    if (show && !list.length) root.append(h('div', 'text-center py-8 text-slate-400 font-medium text-sm', '맞는 PDF가 없습니다. 낱말을 줄이거나 학년을 바꿔 보세요.'));
+    if (show && !list.length) root.append(h('div', 'text-center py-8 text-slate-400 font-medium text-sm', '맞는 PDF가 없습니다. 낱말을 줄여 보세요.' + (PF.g ? ' 맨 위 칸에 쓰면 전체에서 찾습니다.' : '') + ''));
     const box = h('div', 'space-y-1.5');
     list.slice(0, PF.n).forEach(x => {
       const r = h('div', 'p-2.5 bg-white border border-slate-200 rounded-xl flex flex-wrap items-center gap-2'), lb = h('label', 'flex items-center gap-2.5 flex-grow min-w-0 basis-60 cursor-pointer'), c = h('input'); c.type = 'checkbox'; c.style.width = c.style.height = '18px'; c.className = 'shrink-0'; c.checked = PF.sel.has(x.p.id);
