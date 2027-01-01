@@ -1427,40 +1427,70 @@ function pdfDragSelect(shown, rows, boxes, onChange) {
 /* ===== PDF 찾아서 인쇄: 학년 → 과목 → 출판사를 눌러 바로 찾고 열기·인쇄·묶어 인쇄 (본원, PDF 자료실 맨 위) =====
    · 처음 한 번만 목록 전체를 읽어 두고 화면 안에서 거름. 학년이 저장되지 않은 파일은 이름에서 학년을 찾고, 그래도 없으면 맨 앞 "학년 없는 PDF"에 모음 */
 const PF = { all: null, g: '', s: '', b: '', k: '', q: '', sel: new Map(), n: 60 }, PF_GR = ['초등', '중1', '중2', '중3', '고1', '고2', '고3'];
+const PF_BS = /^(과학_)?(화학|생명과학|지구시스템과학|세포와물질대사|물질과_에너지|역학과_에너지)_/; // 고2 선택 과학 (비상)
 const PF_PUB = { '중2 수학': '비상' }; // 출판사가 적혀 있지 않은 파일의 출판사 (학원에서 쓰는 교과서)
-const PF_BOOK = ['CM논술', 'CM독서', 'CM워크북', '워드마스터'], pfBook = p => { const n = String(p.name || '').normalize('NFC'); return /워드마스터/.test(p.subj + n + String(p.relPath || '').normalize('NFC')) ? '워드마스터' : PF_BOOK.find(b => p.subj === b || n.startsWith(b + '_')) || ''; };
+const PF_BOOK = ['CM논술', 'CM독서', 'CM워크북', '워드마스터', '컴투맨', '모의고사'], pfBook = p => { const n = String(p.name || '').normalize('NFC'); return /왜답|일관성있는|출어패/.test(n) ? '컴투맨' : /워드마스터/.test(p.subj + n + String(p.relPath || '').normalize('NFC')) ? '워드마스터' : PF_BOOK.slice(0, 4).find(b => p.subj === b || n.startsWith(b + '_')) || ''; };
 const pfDir = p => { const d = String(p.relPath || '').normalize('NFC').split('/').filter(Boolean).slice(0, -1).filter(x => !/^(pdf|ppt|pptx)$/i.test(x)); return d.length ? d[d.length - 1] : ''; }; // 올릴 때의 폴더 이름
 const pfWm = p => { const m = /(중등|고등|수능)?[\s_]*(베이직|실력|고난도|기본|필수|심화|이디엄|숙어|완성)/.exec((p.name + ' ' + (p.relPath || '')).normalize('NFC')); return m ? ((m[1] || '') + ' ' + m[2]).trim() : pfDir(p) || '기타'; }; // 워드마스터는 DAY 번호만 적힌 파일이 많아 책 이름을 폴더에서도 찾음 // 학년과 따로 맨 위에 두는 CM 교재
 const pfLevel = p => { const n = String(p.name || '').normalize('NFC'), m = /^CM(?:논술|독서)_([EMH])(\d)/.exec(n); return m ? { E: '초등 ', M: '중등 ', H: '고등 ' }[m[1]] + m[1] + m[2] : (/^CM워크북_([가-힣]+편)([A-Z]\d)/.exec(n) || []).slice(1).join(' ') || '기타'; };
 const pfPart = p => (/_(본책|워크북|테스트|정답)$/.exec(String(p.name || '').normalize('NFC')) || [])[1] || '기타';
 const pfSq = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_·.,()\-~:/]/g, '');
-function pfGrade(p) {
-  const n = String(p.name || '').normalize('NFC'), m = /^(초|중|고)[1-6]$/.test(p.grade || '') ? p.grade : (/(?:^|[^가-힣])(초|중|고)\s?([1-6])(?!\d)/.exec(n) || []).slice(1).join('');
+const PF_SCH = /^(onam|jingeon|common|integrated|koreanhistory|tonghapsahoe)/i; // 영어로 이름 붙은 고등 시험지
+function pfGrade(p) { // 이름에 적힌 학년이 먼저, 없으면 저장된 학년
+  const n = String(p.name || '').normalize('NFC'), m = (/(?:^|[^가-힣])(초|중|고)\s?([1-6])(?!\d)/.exec(n) || []).slice(1).join('') || (/^어람중_중([1-3])/.test(n) ? '중' + n[5] : '');
   if (m) return m[0] === '초' ? '초등' : m;
-  return /공통(수학|영어|국어)|통합(과학|사회)/.test(n) ? '고1' : /(^|_)대수(_|교과서)|영어\s?(I|Ⅰ)(?![IⅠ])/.test(n) ? '고2' : '-';
+  if (PF_SCH.test(n) || /공통(수학|영어|국어)|통합(과학|사회)|한국사/.test(n)) return '고1';
+  if (/(^|_|\s)대수(_|교과서|\s)|미적분1|영어\s?(I|Ⅰ)(?![IⅠ])/.test(n) || PF_BS.test(n) || /고_물리학/.test(n)) return '고2';
+  return /^(초|중|고)[1-6]$/.test(p.grade || '') ? (p.grade[0] === '초' ? '초등' : p.grade) : '-';
 }
 function pfSubj(p) {
-  if (p.subj && p.subj !== '기타') return p.subj;
-  const n = String(p.name || '').normalize('NFC');
-  return /왜답/.test(n) ? 'CM왜답' : /영문법|영어|구문워크북/.test(n) ? '영어' : /한국사/.test(n) ? '한국사' : /사회|도덕/.test(n) ? '사회' : /수학|대수|미적분|기하/.test(n) ? '수학' : /국어|문학|독서|화법/.test(n) ? '국어' : /과학|화학|물질|생명|지구|역학|세포/.test(n) ? '과학' : /^day\s?\d|단어|voca|어휘/i.test(n) ? '단어' : '기타';
+  const n = String(p.name || '').normalize('NFC'), e = PF_SCH.test(n) ? n.toLowerCase() : '';
+  if (e) return /koreanhistory|history/.test(e) ? '한국사' : /korean/.test(e) ? '국어' : /english/.test(e) ? '영어' : /math/.test(e) ? '수학' : /science/.test(e) ? '과학' : '사회';
+  if (p.subj && !/^(기타|모의고사|주간평가)$/.test(p.subj)) return p.subj;
+  if (PF_BS.test(n) || /physics|물리학/i.test(n)) return '과학';
+  return /이상기|소영순|이병민|조수경|민병천|오선영|박준언|영문법|영어|구문워크북|어휘끝|천일문/.test(n) ? '영어' : /한국사/.test(n) ? '한국사' : /사회|도덕/.test(n) ? '사회' : /수학|대수|미적분|기하/.test(n) ? '수학' : /국어|문학|독서|화법|나비효과/.test(n) ? '국어' : /과학|화학/.test(n) ? '과학' : /^day\s?\d|단어|voca|어휘/i.test(n) ? '단어' : '기타';
 }
 function pfPub(p) { // 출판사: 저장된 것 → 이름 속 출판사(저자) → CM교재·교재 이름 → 기타
   const n = String(p.name || '').normalize('NFC');
-  if (p.publisher && p.publisher !== '기타' && p.publisher !== 'CM자체교재') return p.publisher;
-  const x = /해냄/.test(n) ? '해냄' : PUBLISHERS.find(v => v !== 'CM자체교재' && n.toLowerCase().includes(v.toLowerCase())); if (x) return x;
-  return /일관성있는/.test(n) ? '일관성 있는 영문법' : /나비효과/.test(n) ? '나비효과' : /개념원리/.test(n) ? '개념원리' : /워드마스터/.test(n) ? '워드마스터' : p.publisher === 'CM자체교재' || /(^|_)CM/.test(n) ? 'CM자체교재' : PF_PUB[pfGrade(p) + ' ' + pfSubj(p)] || '기타';
+  if (PF_SCH.test(n) || /오남고|진건고|어람중/.test(n)) return /onam|오남/i.test(n) ? '오남고 시험' : /jingeon|진건/i.test(n) ? '진건고 시험' : /어람중/.test(n) ? '어람중 시험' : '학교 시험';
+  const w = p.publisher && !/^(기타|CM자체교재|정답지|모의고사)$|^\d+모$|TEST/i.test(p.publisher) ? p.publisher : ''; // 저장된 출판사 ("공통영어1 천재조" → 천재)
+  if (w) return PUBLISHERS.find(v => w.toLowerCase().includes(v.toLowerCase())) || w;
+  const x = /해냄/.test(n) ? '해냄' : /통합(과학|사회)1|극갈래와의만남|서사갈래와의만남|서정갈래와의만남|(^|_)대수_교과서문제/.test(n) ? '미래엔' : PF_BS.test(n) ? '비상' : /NE(민병천|오선영)/.test(n) ? '능률' : PUBLISHERS.find(v => v !== 'CM자체교재' && n.toLowerCase().includes(v.toLowerCase())); if (x) return x;
+  return /동형\s?모의고사/.test(n) ? '동형모의고사' : /^\d\d_영문법_/.test(n) ? '영문법17단계' : /영어 말하기 대회/.test(n) ? '말하기 대회' : /패턴영문법|문법1000제|기출유형문법|교과서10종|한권으로끝내는|동사현재형|의문사|과거시제/.test(n) ? '문법 교재' : /나비효과/.test(n) ? '나비효과' : /개념원리/.test(n) ? '개념원리' : /워드마스터/.test(n) ? '워드마스터' : p.publisher === 'CM자체교재' || /(^|_)CM/.test(n) ? 'CM자체교재' : PF_PUB[pfGrade(p) + ' ' + pfSubj(p)] || '기타';
 }
 const pfKind = p => /교사용|선생님용|정답(?!\s?포함)|해설/.test(String(p.name || '').normalize('NFC')) ? '교사용' : '학생용';
+// 컴투맨: CM왜답·일관성 있는 영문법·출어패 → 단계나 종류
+function pfCome(n) {
+  if (/왜답/.test(n)) return ['CM왜답', ((/_L(\d)/.exec(n) || [])[1] || '') + '권'];
+  return /일관성있는/.test(n) ? ['일관성 있는 영문법', (/^(문법개념|복습워크북|구문워크북)/.exec(n) || ['기타'])[0]] : ['출어패', (/개념학습|문제풀이/.exec(n) || ['기타'])[0]];
+}
+// 모의고사: 학년 → 월. 동형모의고사는 과목 안에도 그대로 나옴
+function pfMock(p) {
+  const n = String(p.name || '').normalize('NFC'), g = pfGrade(p);
+  let m = /_(2\d)(0[1-9]|1[0-2])_/.exec(n); if (m) return { s: g, b: '20' + m[1] + '년 ' + +m[2] + '월' };
+  if (/동형|어람중.*모의/.test(n)) return { s: g, b: '동형모의고사', both: true };
+  if (!/모의고사|학력평가|\d모(_|$)/.test(n) && p.subj !== '모의고사' && !/^\d+모$/.test(p.publisher || '')) return null;
+  m = /(20\d\d)[-년_\s]*(\d{1,2})?\s?(?:월|모)?/.exec(n); const mon = (/(?:^|[^\d고중초])(\d{1,2})\s?(?:월|모(?=_|$|의))/.exec(n) || /20\d\d-(\d{1,2})/.exec(n) || /^(\d+)모$/.exec(p.publisher || '') || [])[1];
+  const up = +(p.ts || p.createdAt || 0), y = m ? m[1] : up > 1.6e12 ? String(new Date(up).getFullYear()) : ''; // 연도가 안 적혀 있으면 올린 해
+  return { s: g, b: mon ? (y ? y + '년 ' : '') + +mon + '월' : '월 없음' };
+}
+function pfClass(p) {
+  const n = String(p.name || '').normalize('NFC'), t = pfSq(p.name), c = pfBook(p), mk = pfMock(p);
+  if (c === '컴투맨') { const [s, b] = pfCome(n); return [{ p, g: c, s, b, k: pfKind(p), t }]; }
+  if (c) return [{ p, g: c, s: c === '워드마스터' ? pfWm(p) : pfLevel(p), b: '', k: c === '워드마스터' ? '' : pfPart(p), t }];
+  const o = { p, g: pfGrade(p), s: pfSubj(p), b: pfPub(p), k: pfKind(p), t };
+  return mk ? (mk.both ? [o] : []).concat([{ p, g: '모의고사', s: mk.s === '-' ? '학년 없음' : mk.s, b: mk.b, k: pfKind(p), t, dup: !!mk.both }]) : [o];
+}
 async function pfLoad(force) {
   if (PF.all && !force) return;
   toast('PDF 목록을 읽는 중...');
   PF.all = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl)
-    .map(p => { const c = pfBook(p); return c ? { p, g: c, s: c === '워드마스터' ? pfWm(p) : pfLevel(p), b: '', k: c === '워드마스터' ? '' : pfPart(p), t: pfSq(p.name) } : { p, g: pfGrade(p), s: pfSubj(p), b: pfPub(p), k: pfKind(p), t: pfSq(p.name) }; }).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
+    .flatMap(pfClass).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
   toast('');
 }
 const pfRecent = () => { try { return JSON.parse(localStorage.getItem('pfRecent') || '[]'); } catch (_) { return []; } };
 const pfSeen = ps => { try { const ids = ps.map(p => p.id); localStorage.setItem('pfRecent', JSON.stringify(ids.concat(pfRecent().filter(x => !ids.includes(x))).slice(0, 10))); } catch (_) {} };
-const pfFind = skip => { const w = PF.q.split(/\s+/).map(pfSq).filter(Boolean); return PF.all.filter(x => (!PF.g || x.g === PF.g) && (skip === 's' || !PF.s || x.s === PF.s) && (skip || !PF.b || x.b === PF.b) && (skip || !PF.k || x.k === PF.k) && w.every(t => x.t.includes(t))); };
+const pfFind = skip => { const w = PF.q.split(/\s+/).map(pfSq).filter(Boolean); return PF.all.filter(x => (PF.g ? x.g === PF.g : !x.dup) && (skip === 's' || !PF.s || x.s === PF.s) && (skip || !PF.b || x.b === PF.b) && (skip || !PF.k || x.k === PF.k) && w.every(t => x.t.includes(t))); };
 // 인쇄: 파일을 받아 이 화면에서 인쇄 창을 띄움. 여러 개는 하나로 합침. 받을 수 없으면 새 창으로 열도록 안내
 async function pfPrint(list) {
   const pdfs = list.filter(isPdf); if (!pdfs.length) return alert('인쇄할 PDF를 먼저 고르세요. (PPT는 열기만 됩니다)');
@@ -1496,12 +1526,17 @@ function pdfFinder() {
     const row = (t, els) => { const d = h('div', 'flex flex-wrap items-center gap-2 mb-2.5'); d.append(h('span', 'text-xs font-bold text-slate-500 w-14 shrink-0', t), ...els); root.append(d); };
     const top = h('div', 'mb-2.5'), no = PF.all ? PF.all.filter(x => x.g === '-').length : 0;
     top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = ''; }), ' w-full text-left')); root.append(top);
-    const isBook = PF_BOOK.includes(PF.g);
-    row('교재', PF_BOOK.map(b => chip('📘 ' + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = ''; }))));
+    const isBook = PF_BOOK.includes(PF.g), two = PF.g === '컴투맨' || PF.g === '모의고사', full = PF.g === '워드마스터';
+    row('교재', PF_BOOK.map(b => chip((b === '모의고사' ? '📝 ' : '📘 ') + b, PF.g === b, go(() => { PF.g = PF.g === b ? '' : b; PF.s = PF.b = PF.k = ''; }))));
     row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = ''; }))));
-    if (PF.all && isBook) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const o = s => ({ 초: 0, 중: 1, 고: 2, 문: 3, 구: 4, 어: 5 })[s[0]] ?? 9;
-      row('단계', [chip('전체', !PF.s, go(() => { PF.s = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko', { numeric: true })).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; })))));
-      if (PF.g !== '워드마스터') row('종류', ['', '본책', '워크북', '테스트', '정답'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; })))); }
+    if (PF.all && isBook) {
+      const cnt1 = (key, f) => { const c = new Map(); pfFind(f).forEach(x => c.set(x[key], (c.get(x[key]) || 0) + 1)); return [...c]; }, o = s => ({ 초: 0, 중: 1, 고: 2, 문: 3, 구: 4, 어: 5, C: 6, 일: 7, 출: 8 })[s[0]] ?? 9;
+      const mo = v => { const m = /(?:(\d+)년 )?(\d+)월/.exec(v); return m ? (+m[1] || 9000) * 100 + +m[2] : /^동형/.test(v) ? 999998 : /없음|기타/.test(v) ? 999999 : 0; };
+      const nm = full ? '책·폴더' : PF.g === '컴투맨' ? '└ 책' : PF.g === '모의고사' ? '└ 학년' : '단계';
+      row(nm, (two ? [] : [chip('전체', !PF.s, go(() => { PF.s = ''; }))]).concat(cnt1('s', 's').sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko', { numeric: true })).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = ''; })))));
+      if (two && PF.s) row(PF.g === '모의고사' ? '└ 월' : '└ 나눔', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat(cnt1('b', 'b').sort((a, b) => mo(a[0]) - mo(b[0]) || a[0].localeCompare(b[0], 'ko', { numeric: true })).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; })))));
+      if (two ? PF.s : !full) row('종류', (two ? ['', '학생용', '교사용'] : ['', '본책', '워크북', '테스트', '정답']).map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; }))));
+    }
     if (PF.all && PF.g && !isBook) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const ord = ['영어', '수학', '국어', '과학', '사회', '한국사']; const o = s => { const i = ord.indexOf(s); return i < 0 ? (s === '기타' ? 99 : 50) : i; };
       row('② 과목', [...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = PF.k = ''; })))); }
     if (PF.all && PF.g && PF.s && !isBook) { const c = new Map(); pfFind('b').forEach(x => c.set(x.b, (c.get(x.b) || 0) + 1)); const o = b => b === '기타' ? 2 : b === 'CM자체교재' ? 1 : 0;
