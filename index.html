@@ -1068,7 +1068,7 @@ async function pdfLinkCheck(scope) {
     const linked = a.it.pdfLinks.map(id => pmap.get(id)).filter(p => p && !p.deleted).map(p => ({ p, m: alMatch(a.k, alKeys(p.name, [p.subj, p.grade, p.publisher], p)) }));
     const anyTitle = !a.k.lv && linked.some(x => x.m && x.m.th);
     const pk = pkApp(a.path, a.it.name || '');
-    const bad = linked.filter(x => !(pk && (pkPdf(x.p.name || '') || {}).k === pk.k)).filter(x => !x.m || (anyTitle && !x.m.th)).map(x => x.p); // 규칙에 어긋남, 또는 앱 레벨을 모를 때 단원 제목이 다른 것
+    const gk = gbApp(a.path, a.it.name || ''), bad = linked.filter(x => !gk || gbPdf(x.p.name || '') !== gk).filter(x => !(pk && (pkPdf(x.p.name || '') || {}).k === pk.k)).filter(x => !x.m || (anyTitle && !x.m.th)).map(x => x.p); // 규칙에 어긋남, 또는 앱 레벨을 모를 때 단원 제목이 다른 것
     if (bad.length) rows.push({ a, bad, keep: linked.length - bad.length, on: true });
   });
   toast('');
@@ -1203,6 +1203,10 @@ function pkPdf(n){ n=n.normalize('NFC'); let m; const kind=/문제/.test(n)?'문
   if((m=/^중1_(교과서|수활북)_문제풀이_\d부/.exec(n))) return r('m1b:'+m[1],'');
   { const c3={'제곱근과_실수':'1-1','근호를_포함한_식의_계산':'1-2','다항식의_곱셈과_인수분해':'2-1','이차방정식':'2-2','이차함수와_그_그래프':'3-1','이차함수_그래프_활용':'3-2','삼각비':'4-1','원과_직선':'5-1','원주각':'5-2','산포도':'6-1','상자그림과_산점도':'6-2'}[n.replace(/_문제집$/,'')]; if(/_문제집$/.test(n)&&c3) return r('m3:'+c3,''); }
   return null; }
+// 가로 본문분석지(…_N과_본문분석지_A4가로…)는 같은 학년·출판사·교재·과의 본문 분석 앱 하나에만 짝짓기
+const gbPub=s=>({능률민:'능률민',능률오:'능률오',천재조:'천재조',YBM박:'YBM박',천재이:'천재이',천재소:'천재소',동아이:'동아이'})[s.replace(/NE|\s|[()]/g,'').slice(0,/YBM/.test(s)?4:3)];
+function gbPdf(n){ const m=/^영어_(중\d|고\d)_([^_]+)_(?:(공통영어[12]|영어I)_)?0*(\d+)과_본문분석지_A4가로/.exec(n.normalize('NFC')); return m&&gbPub(m[2])?[m[3]?m[3].replace('영어I','영어1'):m[1],gbPub(m[2]),+m[4]].join('|'):null; }
+function gbApp(path,name){ if(!/본문 ?분석|지문 ?분석/.test(name.normalize('NFC')))return null; const m=/CM내신 > (?:고등부 > (공통영어[12]|영어1) > |중등부 > (중\d) )([^>]+) > 0*(\d+)과$/.exec(path.join(' > ').normalize('NFC')); return m&&gbPub(m[3])?[m[1]||m[2],gbPub(m[3]),+m[4]].join('|'):null; }
 function pkPick(a,pdfs){ if(/^so1:/.test(a.k)&&a.kind==='문제'&&!pdfs.some(p=>p.key&&p.key.k===a.k)) a=Object.assign(a,{k:'so1w',whole:1}); let c=pdfs.filter(p=>p.key&&p.key.k===a.k&&(!a.nums||(p.key.nums||[]).some(x=>a.nums.includes(x)))); const all=c.length;
   c=c.filter(p=>!a.kind||!p.key.kind||a.kind===p.key.kind);
   const vid=!c.length&&all>0&&a.video;
@@ -1246,7 +1250,7 @@ async function pdfAutoLink(scope, opts) {
   }
   const onlyP = scope && scope.pdfIds ? new Set(scope.pdfIds) : null;
   const pAll = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl && (!onlyP || onlyP.has(i.id)));
-  const pdfs = pAll.map(p => ({ p, k: alKeys(p.name, [p.subj, p.grade, p.publisher], p) }));
+  const gbs = pAll.filter(p => gbPdf(p.name || '')), pdfs = pAll.filter(p => !gbs.includes(p)).map(p => ({ p, k: alKeys(p.name, [p.subj, p.grade, p.publisher], p) }));
   const byUnit = new Map(); pdfs.forEach(x => { if (x.k.unit == null) return; if (!byUnit.has(x.k.unit)) byUnit.set(x.k.unit, []); byUnit.get(x.k.unit).push(x); });
   const withTitle = pdfs.filter(x => x.k.title); // 단원 번호가 없는 앱은 단원 제목으로
   const liveIds = new Set(pAll.map(p => p.id)), pkPdfs = opts.emptyOnly ? pAll.map(p => ({ name: p.name, p, key: pkPdf(p.name || '') })) : [];
@@ -1257,6 +1261,7 @@ async function pdfAutoLink(scope, opts) {
     }
     let cand = (a.k.unit != null ? (byUnit.get(a.k.unit) || []).concat(withTitle.filter(x => x.k.unit == null)) : a.k.title ? withTitle : []).map(x => ({ x, m: alMatch(a.k, x.k) })).filter(c => c.m);
     if (!a.k.lv && cand.some(c => c.m.th)) cand = cand.filter(c => c.m.th); // 앱 레벨을 모르면 단원 제목이 같은 PDF만
+    const gk = gbs.length && gbApp(a.path, a.it.name || ''); if (gk) cand = cand.concat(gbs.filter(p => gbPdf(p.name) === gk).map(p => ({ x: { p, k: a.k }, m: { sure: true, sc: 99, th: true } })));
     const sure = cand.filter(c => c.m.sure), pick = (sure.length ? sure : cand).sort((u, v) => v.m.sc - u.m.sc).slice(0, 8);
     const old = a.it.pdfLinks || [], add = pick.map(c => c.x.p).filter(p => !old.includes(p.id));
     let why = '';
