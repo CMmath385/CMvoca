@@ -1424,9 +1424,103 @@ function pdfDragSelect(shown, rows, boxes, onChange) {
     hd.onpointerup = hd.onpointercancel = e => { drag = null; cancelAnimationFrame(raf); try { hd.releasePointerCapture(e.pointerId); } catch (_) {} };
   });
 }
+/* ===== PDF 찾아서 인쇄: 학년 → 과목 → 출판사를 눌러 바로 찾고 열기·인쇄·묶어 인쇄 (본원, PDF 자료실 맨 위) =====
+   · 처음 한 번만 목록 전체를 읽어 두고 화면 안에서 거름. 학년이 저장되지 않은 파일은 이름에서 학년을 찾고, 그래도 없으면 맨 앞 "학년 없는 PDF"에 모음 */
+const PF = { all: null, g: '', s: '', b: '', k: '', q: '', sel: new Map(), n: 60 }, PF_GR = ['초등', '중1', '중2', '중3', '고1', '고2', '고3'];
+const pfSq = s => String(s || '').normalize('NFC').toLowerCase().replace(/[\s_·.,()\-~:/]/g, '');
+function pfGrade(p) {
+  const n = String(p.name || '').normalize('NFC'), m = /^(초|중|고)[1-6]$/.test(p.grade || '') ? p.grade : (/(?:^|[^가-힣])(초|중|고)\s?([1-6])(?!\d)/.exec(n) || []).slice(1).join('');
+  if (m) return m[0] === '초' ? '초등' : m;
+  return /공통(수학|영어|국어)|통합(과학|사회)/.test(n) ? '고1' : /(^|_)대수(_|교과서)|영어\s?(I|Ⅰ)(?![IⅠ])/.test(n) ? '고2' : '-';
+}
+function pfSubj(p) {
+  if (p.subj && p.subj !== '기타') return p.subj;
+  const n = String(p.name || '').normalize('NFC');
+  return /왜답/.test(n) ? 'CM왜답' : /영문법|영어|구문워크북/.test(n) ? '영어' : /한국사/.test(n) ? '한국사' : /사회|도덕/.test(n) ? '사회' : /수학|대수|미적분|기하/.test(n) ? '수학' : /국어|문학|독서|화법/.test(n) ? '국어' : /과학|화학|물질|생명|지구|역학|세포/.test(n) ? '과학' : /^day\s?\d|단어|voca|어휘/i.test(n) ? '단어' : '기타';
+}
+function pfPub(p) { // 출판사: 저장된 것 → 이름 속 출판사(저자) → CM교재·교재 이름 → 기타
+  const n = String(p.name || '').normalize('NFC');
+  if (p.publisher && p.publisher !== '기타' && p.publisher !== 'CM자체교재') return p.publisher;
+  const x = /해냄/.test(n) ? '해냄' : PUBLISHERS.find(v => v !== 'CM자체교재' && n.toLowerCase().includes(v.toLowerCase())); if (x) return x;
+  return /일관성있는/.test(n) ? '일관성 있는 영문법' : /나비효과/.test(n) ? '나비효과' : /개념원리/.test(n) ? '개념원리' : /워드마스터/.test(n) ? '워드마스터' : p.publisher === 'CM자체교재' || /(^|_)CM/.test(n) ? 'CM자체교재' : '기타';
+}
+const pfKind = p => /교사용|선생님용|정답(?!\s?포함)|해설/.test(String(p.name || '').normalize('NFC')) ? '교사용' : '학생용';
+async function pfLoad(force) {
+  if (PF.all && !force) return;
+  toast('PDF 목록을 읽는 중...');
+  PF.all = (await db.collection('items').where('folder', '==', 'PDFLIB').get()).docs.map(d => ({ id: d.id, ...d.data() })).filter(i => !i.deleted && i.type !== 'folder' && i.pdfUrl)
+    .map(p => ({ p, g: pfGrade(p), s: pfSubj(p), b: pfPub(p), k: pfKind(p), t: pfSq(p.name) })).sort((a, b) => String(a.p.name).localeCompare(String(b.p.name), 'ko', { numeric: true }));
+  toast('');
+}
+const pfRecent = () => { try { return JSON.parse(localStorage.getItem('pfRecent') || '[]'); } catch (_) { return []; } };
+const pfSeen = ps => { try { const ids = ps.map(p => p.id); localStorage.setItem('pfRecent', JSON.stringify(ids.concat(pfRecent().filter(x => !ids.includes(x))).slice(0, 10))); } catch (_) {} };
+const pfFind = skip => { const w = PF.q.split(/\s+/).map(pfSq).filter(Boolean); return PF.all.filter(x => (!PF.g || x.g === PF.g) && (skip === 's' || !PF.s || x.s === PF.s) && (skip || !PF.b || x.b === PF.b) && (skip || !PF.k || x.k === PF.k) && w.every(t => x.t.includes(t))); };
+// 인쇄: 파일을 받아 이 화면에서 인쇄 창을 띄움. 여러 개는 하나로 합침. 받을 수 없으면 새 창으로 열도록 안내
+async function pfPrint(list) {
+  const pdfs = list.filter(isPdf); if (!pdfs.length) return alert('인쇄할 PDF를 먼저 고르세요. (PPT는 열기만 됩니다)');
+  if (pdfs.length > 30) return alert('한 번에 30개까지 묶어 인쇄할 수 있습니다. 지금 ' + pdfs.length + '개를 골랐습니다.');
+  let blob;
+  try {
+    const bufs = [];
+    for (let i = 0; i < pdfs.length; i++) { toast('인쇄 준비 중... ' + (i + 1) + ' / ' + pdfs.length); const r = await fetch(pdfs[i].pdfUrl); if (!r.ok) throw new Error('받기 실패'); bufs.push(await r.arrayBuffer()); }
+    if (bufs.length === 1) blob = new Blob(bufs, { type: 'application/pdf' });
+    else {
+      if (!window.PDFLib) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+      const out = await PDFLib.PDFDocument.create();
+      for (const b of bufs) { const d = await PDFLib.PDFDocument.load(b, { ignoreEncryption: true }); (await out.copyPages(d, d.getPageIndices())).forEach(x => out.addPage(x)); }
+      blob = new Blob([await out.save()], { type: 'application/pdf' });
+    }
+  } catch (e) {
+    toast(''); const { bx } = pdfOverlay('열어서 인쇄하기');
+    bx.append(h('p', 'text-sm text-slate-700 mb-2', '바로 인쇄할 수 없는 파일입니다. 아래에서 열고 Ctrl+P를 눌러 인쇄하세요.'));
+    pdfs.forEach(p => bx.append(btn('📄 ' + p.name, 'w-full text-left bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs px-3 py-2.5 rounded-xl font-bold mb-1.5 break-all', async () => { pfSeen([p]); window.open(p.pdfUrl, '_blank', 'noopener'); }))); return;
+  }
+  toast(''); pfSeen(pdfs);
+  const old = document.getElementById('pf-frame'); if (old) { URL.revokeObjectURL(old.src); old.remove(); }
+  const f = document.createElement('iframe'); f.id = 'pf-frame'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+  f.onload = () => setTimeout(() => { try { f.contentWindow.focus(); f.contentWindow.print(); } catch (_) { window.open(f.src, '_blank'); } }, 300);
+  f.src = URL.createObjectURL(blob); document.body.append(f);
+}
+function pdfFinder() {
+  const root = h('div', 'mb-5 p-4 bg-indigo-50 border border-indigo-200 rounded-2xl');
+  const chip = (t, on, f, x) => { const b = btn(t, 'text-sm px-3.5 py-2 rounded-xl font-bold border ' + (on ? 'bg-indigo-700 text-white border-indigo-700' : 'bg-white hover:bg-indigo-100 text-slate-700 border-slate-300') + (x || ''), f); b.setAttribute('aria-pressed', on); return b; };
+  const draw = () => {
+    root.innerHTML = ''; const go = f => async () => { await pfLoad(); f(); PF.n = 60; draw(); };
+    const hd = h('div', 'flex items-center gap-2 mb-3'); hd.append(h('h3', 'font-bold text-indigo-900 flex-grow', '🖨 PDF 찾아서 인쇄'), btn('처음으로', B2, async () => { PF.g = PF.s = PF.b = PF.k = PF.q = ''; PF.n = 60; draw(); }), btn('🔄 목록 새로 읽기', B2, async () => { await pfLoad(true); draw(); })); root.append(hd);
+    const row = (t, els) => { const d = h('div', 'flex flex-wrap items-center gap-2 mb-2.5'); d.append(h('span', 'text-xs font-bold text-slate-500 w-14 shrink-0', t), ...els); root.append(d); };
+    const top = h('div', 'mb-2.5'), no = PF.all ? PF.all.filter(x => x.g === '-').length : 0;
+    top.append(chip('📂 학년 없는 PDF 모음' + (PF.all ? ' ' + no : ''), PF.g === '-', go(() => { PF.g = PF.g === '-' ? '' : '-'; PF.s = PF.b = PF.k = ''; }), ' w-full text-left')); root.append(top);
+    row('① 학년', PF_GR.map(g => chip(g, PF.g === g, go(() => { PF.g = PF.g === g ? '' : g; PF.s = PF.b = PF.k = ''; }))));
+    if (PF.all && PF.g) { const c = new Map(); pfFind('s').forEach(x => c.set(x.s, (c.get(x.s) || 0) + 1)); const ord = ['영어', '수학', '국어', '과학', '사회', '한국사']; const o = s => { const i = ord.indexOf(s); return i < 0 ? (s === '기타' ? 99 : 50) : i; };
+      row('② 과목', [...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([s, n]) => chip(s + ' ' + n, PF.s === s, go(() => { PF.s = PF.s === s ? '' : s; PF.b = PF.k = ''; })))); }
+    if (PF.all && PF.g && PF.s) { const c = new Map(); pfFind('b').forEach(x => c.set(x.b, (c.get(x.b) || 0) + 1)); const o = b => b === '기타' ? 2 : b === 'CM자체교재' ? 1 : 0;
+      if (c.size > 1 || PF.b) row('③ 출판사', [chip('전체', !PF.b, go(() => { PF.b = ''; }))].concat([...c].sort((a, b) => o(a[0]) - o(b[0]) || a[0].localeCompare(b[0], 'ko')).map(([b, n]) => chip(b + ' ' + n, PF.b === b, go(() => { PF.b = PF.b === b ? '' : b; PF.k = ''; }))))); }
+    if (PF.all && (PF.s || PF.q)) row('종류', ['', '학생용', '교사용'].map(k => chip(k || '전체', PF.k === k, go(() => { PF.k = k; }))));
+    const q = h('input', 'w-full p-2.5 border border-slate-300 rounded-xl text-sm bg-white'); q.type = 'search'; q.setAttribute('aria-label', 'PDF 이름으로 찾기'); q.placeholder = '이름으로 찾기 (예: 일차함수 · 본문분석지 3과) — 쓰고 Enter'; q.value = PF.q; q.onchange = () => safe(go(() => { PF.q = q.value.trim(); })); root.append(q);
+    let list; const show = PF.s || PF.q;
+    if (show && PF.all) list = pfFind(); else if (PF.all && !PF.g) { const by = new Map(PF.all.map(x => [x.p.id, x])); list = pfRecent().map(id => by.get(id)).filter(Boolean); } else list = [];
+    if (!PF.all) { root.append(h('p', 'text-xs text-slate-500 mt-3', '학년을 누르거나 이름을 쓰면 PDF 목록이 나옵니다.')); return; }
+    const cnt = h('span', 'text-xs font-bold text-slate-600 flex-grow'), setCnt = () => { cnt.textContent = (show ? list.length + '개 찾음' : !PF.g ? '최근 연 PDF' : '과목을 고르세요') + (PF.sel.size ? ' · ' + PF.sel.size + '개 고름' : ''); };
+    const bar = h('div', 'flex flex-wrap items-center gap-2 mt-3 mb-2'); bar.append(cnt);
+    if (show && list.length) bar.append(btn('보이는 것 모두 고르기', B2, async () => { list.slice(0, PF.n).forEach(x => PF.sel.set(x.p.id, x.p)); draw(); }));
+    bar.append(btn('고르기 취소', B2, async () => { PF.sel.clear(); draw(); }), btn('🖨 고른 것 묶어 인쇄', 'bg-indigo-700 hover:bg-indigo-800 text-white text-xs px-3 py-2 rounded-xl font-bold', () => pfPrint([...PF.sel.values()]))); setCnt(); root.append(bar);
+    if (show && !list.length) root.append(h('div', 'text-center py-8 text-slate-400 font-medium text-sm', '맞는 PDF가 없습니다. 낱말을 줄이거나 학년을 바꿔 보세요.'));
+    const box = h('div', 'space-y-1.5');
+    list.slice(0, PF.n).forEach(x => {
+      const r = h('div', 'p-2.5 bg-white border border-slate-200 rounded-xl flex flex-wrap items-center gap-2'), lb = h('label', 'flex items-center gap-2.5 flex-grow min-w-0 basis-60 cursor-pointer'), c = h('input'); c.type = 'checkbox'; c.style.width = c.style.height = '18px'; c.className = 'shrink-0'; c.checked = PF.sel.has(x.p.id);
+      c.onchange = () => { if (c.checked) PF.sel.set(x.p.id, x.p); else PF.sel.delete(x.p.id); setCnt(); };
+      const t = h('div', 'min-w-0'); t.append(h('div', 'text-sm font-bold text-slate-700 break-all', (isPdf(x.p) ? '📄 ' : '📊 ') + x.p.name), h('div', 'text-[11px] text-slate-500', [x.g === '-' ? '학년 없음' : x.g, x.s, x.b, x.k].join(' · '))); lb.append(c, t);
+      r.append(lb, btn('열기', B2, async () => { pfSeen([x.p]); window.open(x.p.pdfUrl, '_blank', 'noopener'); })); if (isPdf(x.p)) r.append(btn('🖨 인쇄', B1, () => pfPrint([x.p]))); box.append(r);
+    });
+    root.append(box);
+    if (list.length > PF.n) root.append(btn('더 보기 (' + (list.length - PF.n) + '개 남음)', 'w-full mt-2 bg-white hover:bg-indigo-100 border border-slate-300 text-slate-700 text-sm py-2.5 rounded-xl font-bold', async () => { PF.n += 60; draw(); }));
+  };
+  draw(); return root;
+}
 function drawPdfLib() {
   const box = $('view-pdflib'); box.innerHTML = '';
   box.append(h('h2', 'text-xl font-bold text-slate-800 mb-1', '📚 PDF 자료실'));
+  box.append(pdfFinder(), h('h3', 'font-bold text-slate-700 mb-1', '올리기·공유·정리'));
   box.append(h('p', 'text-xs text-slate-500 mb-3', 'PDF·PPT를 올리면 "과목 > 학년 > 출판사" 폴더로 자동 정리됩니다. 과목·학년·출판사를 고르면 그 자료만 불러오므로, 자료가 아무리 많아도 화면이 느려지지 않습니다. 학생에게는 보이지 않고, 공유한 지점의 선생님만 볼 수 있습니다.'));
   const bar = h('div', 'flex flex-wrap gap-2 mb-3 items-center'), fd = h('input'), fi = h('input');
   fd.type = 'file'; fd.multiple = true; fd.setAttribute('webkitdirectory', ''); fd.className = 'hidden'; fi.type = 'file'; fi.multiple = true; fi.accept = '.pdf,.pptx,application/pdf'; fi.className = 'hidden';
@@ -1546,6 +1640,7 @@ async function pdfBulkUpload(files, quiet) { // quiet: 앱에 PDF 추가할 때 
   await Promise.all([work(), work(), work()]);
   toast(''); await loadPdfLib(); drawPdfLib();
   if (quiet) { if (fail.length) alert('올리지 못했습니다: ' + fail.join(', ')); return; }
+  PF.all = null; // 새로 올린 PDF가 찾기 목록에도 나오게 다시 읽음
   if (okIds.length) setTimeout(() => safe(() => pdfAutoLink({ pdfIds: okIds }, { auto: true })), 300); // 새로 올린 PDF를 앱에 자동 연결
   alert('자료 ' + (todo.length - fail.length) + '개를 올렸습니다.' + (fail.length ? '\n\n올리지 못한 파일 ' + fail.length + '개:\n' + fail.slice(0, 10).join('\n') + (fail.length > 10 ? '\n…' : '') + '\n(같은 폴더를 다시 올리면 못 올린 파일만 이어서 올라갑니다)' : '') + '\n\n올린 자료는 처음에 미공유입니다. 목록에서 골라 "일괄 공유"를 눌러 주세요.');
 }
