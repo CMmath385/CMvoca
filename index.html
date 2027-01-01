@@ -1141,6 +1141,7 @@ function pkApp(path,name){ const P=path.join(' > '), n=name.normalize('NFC').tri
   if((m=/중([12])\((?:미래엔 민|비상 박)\) > ([12])학기/.exec(P))){const u=/^(\d-\d{2})/.exec(n);return u&&r('kj:'+m[1]+'-'+m[2]+':'+u[1],{kind:''});}
   if(/단원별 기출문제/.test(P)){const u=/^(\d+)\..*?(\d)회/.exec(n);return u&&r('kg:'+ +u[1]+':'+u[2],{kind:/정답/.test(n)?'답':'문'});}
   if(/공통국어2미래엔/.test(P)){const u=/^(\d+)강/.exec(n);return u&&r('k2:'+ +u[1],{kind:''});}
+  if((m=/나비효과 > (문학|독서)$/.exec(P))&&/^\d+강/.test(n)) return r('nbw:'+m[1],{kind:'',whole:1});
   if(/나비효과 > 문법/.test(P)){const u=/^(\d+)강/.exec(n);return u&&r('nb:'+ +u[1],{kind:''});}
   if(/고1 > 공통국어1미래엔$/.test(P)){const u=/^(\d)-(\d)/.exec(n);return u&&!/산수유/.test(n)&&r('k1:'+u[1]+'-'+u[2]);}
   // 과학·사회
@@ -1184,6 +1185,8 @@ function pkPdf(n){ n=n.normalize('NFC'); let m; const kind=/문제/.test(n)?'문
   if((m=/^국어_중(\d-\d)_(\d-\d\d)_/.exec(n))||(m=/^CM국어_중(\d-\d)_U(\d-\d\d)_/.exec(n))) return r('kj:'+m[1]+':'+m[2],'');
   if((m=/^CM국어_공통국어2문제풀이_U(\d+)(_\D[^_]*)?_(\d)회_(\d)_/.exec(n))) return r('kg:'+ +m[1]+':'+m[3],m[4]=='1'?'문':'답',{part:m[4],named:!!m[2],fix:/수정본/.test(n)});
   if((m=/^CM국어_H1C2_U(\d+)(_\D[^_]*)?_(\d)_/.exec(n))) return r('k2:'+ +m[1],'',{part:m[3],named:!!m[2]});
+  if((m=/나비효과(시문학|독서)_01-15강_/.exec(n))) return r('nbw:'+(m[1]==='독서'?'독서':'문학'),'');
+  if(/^CM사회_통합사회1_미래엔_전체_형성평가/.test(n)) return r('so1w','문제');
   if((m=/^나비효과_문법_(\d+)강/.exec(n))) return r('nb:'+ +m[1],'');
   if((m=/^국어_고1_(\d)단원_(\d+)/.exec(n))) return r('k1:'+m[1]+'-'+ +m[2]);
   if((m=/^CM과학_M(\d)_U(\d+)_(?:.*_)?(\d)_/.exec(n))) return r('sm:'+m[1]+':'+ +m[2],'',{part:m[3],named:1});
@@ -1200,7 +1203,7 @@ function pkPdf(n){ n=n.normalize('NFC'); let m; const kind=/문제/.test(n)?'문
   if((m=/^중1_(교과서|수활북)_문제풀이_\d부/.exec(n))) return r('m1b:'+m[1],'');
   { const c3={'제곱근과_실수':'1-1','근호를_포함한_식의_계산':'1-2','다항식의_곱셈과_인수분해':'2-1','이차방정식':'2-2','이차함수와_그_그래프':'3-1','이차함수_그래프_활용':'3-2','삼각비':'4-1','원과_직선':'5-1','원주각':'5-2','산포도':'6-1','상자그림과_산점도':'6-2'}[n.replace(/_문제집$/,'')]; if(/_문제집$/.test(n)&&c3) return r('m3:'+c3,''); }
   return null; }
-function pkPick(a,pdfs){ let c=pdfs.filter(p=>p.key&&p.key.k===a.k&&(!a.nums||(p.key.nums||[]).some(x=>a.nums.includes(x)))); const all=c.length;
+function pkPick(a,pdfs){ if(/^so1:/.test(a.k)&&a.kind==='문제'&&!pdfs.some(p=>p.key&&p.key.k===a.k)) a=Object.assign(a,{k:'so1w',whole:1}); let c=pdfs.filter(p=>p.key&&p.key.k===a.k&&(!a.nums||(p.key.nums||[]).some(x=>a.nums.includes(x)))); const all=c.length;
   c=c.filter(p=>!a.kind||!p.key.kind||a.kind===p.key.kind);
   const vid=!c.length&&all>0&&a.video;
   // 같은 부분(본책·워크북…)이 이름 있는 것과 없는 것 둘이면 제목이 적힌 것 하나만
