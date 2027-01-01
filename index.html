@@ -1186,6 +1186,13 @@ function pkPick(a,pdfs){ let c=pdfs.filter(p=>p.key&&p.key.k===a.k); const all=c
   const g=new Map(); c.forEach(p=>{const q=p.key.part?p.key.part+'|'+p.key.kind:'x'+p.name;const o=g.get(q);if(!o||(p.key.named&&!o.key.named)||(p.key.named===o.key.named&&p.key.fix&&!o.key.fix))g.set(q,p);});
   return {c:[...g.values()],vid}; }
 
+// 화면 안 확인 창 (브라우저 확인 창이 막힌 화면에서도 저장할 수 있게)
+const pkAsk = msg => new Promise(res => {
+  const { ov, bx, close } = pdfOverlay('저장 확인'), done = v => { close(); res(v); }, row = h('div', 'flex gap-2 pt-3');
+  ov.onclick = e => { if (e.target === ov) done(false); };
+  row.append(btn('확인하고 연결', 'flex-1 bg-rose-600 hover:bg-rose-700 text-white font-bold py-3 rounded-xl', async () => done(true)), btn('취소', 'flex-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 rounded-xl', async () => done(false)));
+  bx.append(h('p', 'text-sm text-slate-700 whitespace-pre-line', msg), row);
+});
 async function pdfAutoLink(scope, opts) {
   if (S.me.role !== 'super') return;
   opts = opts || {};
@@ -1270,9 +1277,10 @@ async function pdfAutoLink(scope, opts) {
     const a = h('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv' })); a.download = 'PDF목록_분류.csv'; document.body.append(a); a.click(); a.remove();
   }), btn('저장 (체크한 것)', 'bg-rose-600 hover:bg-rose-700 text-white text-sm px-5 py-2.5 rounded-xl font-bold', async () => {
     const todo = rows.filter(r => r.on && r.add.length); if (!todo.length) return alert('체크된 앱이 없습니다.');
-    if (!confirm('앱 ' + todo.length + '개에 PDF를 연결합니다. (이미 이어 둔 PDF는 그대로)\n나중에 앱 옆 "📄 PDF"에서 하나씩 풀 수 있습니다.')) return;
+    const ask = '앱 ' + todo.length + '개에 PDF를 연결합니다. (이미 이어 둔 PDF는 그대로)\n나중에 앱 옆 "📄 PDF"에서 하나씩 풀 수 있습니다.';
+    if (!(opts.emptyOnly ? await pkAsk(ask + (shC.checked ? '\n앱이 공유된 지점에도 PDF를 공유합니다.' : '')) : confirm(ask))) return;
     const nTodo = todo.length, nSh = await alSave(todo, shC.checked);
-    toast(''); close(); alert('앱 ' + nTodo + '개에 PDF를 연결했습니다.' + (nSh ? '\nPDF ' + nSh + '개를 앱과 같은 지점에 공유했습니다.' : '')); if (S.view === 'content') drawContent();
+    toast(''); close(); const msg = '앱 ' + nTodo + '개에 PDF를 연결했습니다.' + (nSh ? '\nPDF ' + nSh + '개를 앱과 같은 지점에 공유했습니다.' : ''); if (opts.emptyOnly) { toast(msg); setTimeout(() => toast(''), 4000); } else alert(msg); if (S.view === 'content') drawContent();
   }), btn('닫기', 'bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm px-5 py-2.5 rounded-xl font-bold', async () => close()));
   bx.append(row);
 }
